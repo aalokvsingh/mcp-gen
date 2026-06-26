@@ -19,6 +19,8 @@ class Settings(BaseSettings):
 
     project_base_url: str = 'https://jsonplaceholder.typicode.com'
     api_token: str = ''
+    demo_bearer_token: str = 'demo-token-123'
+    demo_api_key: str = 'demo-api-key-123'
 
 
 settings = Settings()

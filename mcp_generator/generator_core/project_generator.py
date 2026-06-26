@@ -452,7 +452,10 @@ def render_api_tools_py(spec: McpProjectSpec) -> str:
         if tool.type != "api":
             continue
 
-        if tool.auth.type != "no_auth":
+        if tool.api is None:
+            continue
+
+        if tool.auth.type not in {"no_auth", "bearer_token", "api_key"}:
             continue
 
         method = tool.api.method.upper()
@@ -474,6 +477,33 @@ def render_api_tools_py(spec: McpProjectSpec) -> str:
         if method == "POST":
             json_body_expr = render_query_params(dict(tool.api.body or {}))
 
+        auth_injection_code = ""
+
+        if tool.auth.type == "bearer_token":
+            auth_injection_code = render_bearer_token_header_code(spec, tool)
+
+        elif tool.auth.type == "api_key":
+            provider = find_token_provider(spec, tool.auth.token_provider)
+
+            if provider is None:
+                raise ValueError(
+                    f"Tool {tool.name}: token_provider {tool.auth.token_provider!r} not found"
+                )
+
+            if provider.inject is None:
+                raise ValueError(
+                    f"Tool {tool.name}: api_key provider must define inject"
+                )
+
+            if provider.inject.location == "header":
+                auth_injection_code = render_api_key_header_code(spec, tool)
+            elif provider.inject.location == "query":
+                auth_injection_code = render_api_key_query_param_code(spec, tool)
+            else:
+                raise ValueError(
+                    f"Tool {tool.name}: unsupported api_key inject location {provider.inject.location!r}"
+                )
+
         tool_block = f'''
     @mcp.tool()
     def {function_signature}:
@@ -482,14 +512,16 @@ def render_api_tools_py(spec: McpProjectSpec) -> str:
         """
         base_url = settings.{base_url_env_attr}.rstrip("/")
         url = f"{{base_url}}{rendered_path}"
-
+        headers = {headers!r}
+        query_params = {query_params_expr}
+{auth_injection_code}
         client = ApiClient(timeout_seconds={timeout_seconds})
 
         return client.request(
             method="{method}",
             url=url,
-            headers={headers!r},
-            query_params={query_params_expr},
+            headers=headers,
+            query_params=query_params,
             json_body={json_body_expr},
         )
 '''
@@ -497,7 +529,7 @@ def render_api_tools_py(spec: McpProjectSpec) -> str:
 
     if not tool_blocks:
         tool_blocks.append('''
-    # No supported no-auth API tools found in specification.
+    # No supported API tools found in specification.
     return None
 ''')
 
@@ -512,9 +544,13 @@ def register_api_tools(mcp) -> None:
     """
     Register generated API tools.
 
-    M4 scope:
+    M5 scope:
     - no-auth GET tools
     - no-auth POST JSON tools
+    - bearer token from env
+    - api key from env
+    - header auth injection
+    - query auth injection
     - supports function input parameters
     - supports path template rendering
     - supports query parameters
@@ -624,3 +660,172 @@ def render_query_params(query_params: dict) -> str:
         items.append(f"{key!r}: {render_python_value(value)}")
 
     return "{" + ", ".join(items) + "}"
+
+
+def find_token_provider(spec: McpProjectSpec, provider_name: str | None):
+    """
+    Find token provider from top-level auth.token_providers.
+    """
+    if not provider_name:
+        return None
+
+    for provider in spec.auth.token_providers:
+        if provider.name == provider_name:
+            return provider
+
+    return None
+
+
+def render_bearer_token_header_code(spec: McpProjectSpec, tool) -> str:
+    """
+    Generate Python code that injects bearer token into request headers.
+
+    Example generated code:
+        token = settings.demo_bearer_token
+        headers["Authorization"] = f"Bearer {token}"
+    """
+    provider = find_token_provider(spec, tool.auth.token_provider)
+
+    if provider is None:
+        raise ValueError(
+            f"Tool {tool.name}: token_provider {tool.auth.token_provider!r} not found"
+        )
+
+    if provider.type != "bearer_token":
+        raise ValueError(
+            f"Tool {tool.name}: provider {provider.name!r} is not bearer_token"
+        )
+
+    if provider.source != "env":
+        raise ValueError(
+            f"Tool {tool.name}: only env based bearer_token is supported in M5"
+        )
+
+    if not provider.token_env:
+        raise ValueError(
+            f"Tool {tool.name}: bearer token provider must define token_env"
+        )
+
+    if provider.inject is None:
+        raise ValueError(
+            f"Tool {tool.name}: bearer token provider must define inject"
+        )
+
+    if provider.inject.location != "header":
+        raise ValueError(
+            f"Tool {tool.name}: only header injection is supported in M5"
+        )
+
+    header_name = provider.inject.header_name or "Authorization"
+    value_template = provider.inject.value_template or "Bearer {{ token }}"
+    value_template = value_template.replace("{{ token }}", "{token}")
+
+    token_attr = env_to_attr(provider.token_env)
+
+    return f'''
+        token = settings.{token_attr}
+        headers[{header_name!r}] = f"{value_template}"
+'''
+
+def render_api_key_header_code(spec: McpProjectSpec, tool) -> str:
+    """
+    Generate Python code that injects API key into request headers.
+
+    Example generated code:
+        api_key = settings.demo_api_key
+        headers["X-API-Key"] = f"{api_key}"
+    """
+    provider = find_token_provider(spec, tool.auth.token_provider)
+
+    if provider is None:
+        raise ValueError(
+            f"Tool {tool.name}: token_provider {tool.auth.token_provider!r} not found"
+        )
+
+    if provider.type != "api_key":
+        raise ValueError(
+            f"Tool {tool.name}: provider {provider.name!r} is not api_key"
+        )
+
+    if provider.source != "env":
+        raise ValueError(
+            f"Tool {tool.name}: only env based api_key is supported in M5"
+        )
+
+    if not provider.api_key_env:
+        raise ValueError(
+            f"Tool {tool.name}: api_key provider must define api_key_env"
+        )
+
+    if provider.inject is None:
+        raise ValueError(
+            f"Tool {tool.name}: api_key provider must define inject"
+        )
+
+    if provider.inject.location != "header":
+        raise ValueError(
+            f"Tool {tool.name}: only header injection is supported in M5"
+        )
+
+    header_name = provider.inject.header_name or "X-API-Key"
+    value_template = provider.inject.value_template or "{{ api_key }}"
+    value_template = value_template.replace("{{ api_key }}", "{api_key}")
+
+    api_key_attr = env_to_attr(provider.api_key_env)
+
+    return f'''
+        api_key = settings.{api_key_attr}
+        headers[{header_name!r}] = f"{value_template}"
+'''
+
+
+def render_api_key_query_param_code(spec: McpProjectSpec, tool) -> str:
+    """
+    Generate Python code that injects API key into query parameters.
+
+    Example generated code:
+        api_key = settings.demo_api_key
+        query_params["api_key"] = f"{api_key}"
+    """
+    provider = find_token_provider(spec, tool.auth.token_provider)
+
+    if provider is None:
+        raise ValueError(
+            f"Tool {tool.name}: token_provider {tool.auth.token_provider!r} not found"
+        )
+
+    if provider.type != "api_key":
+        raise ValueError(
+            f"Tool {tool.name}: provider {provider.name!r} is not api_key"
+        )
+
+    if provider.source != "env":
+        raise ValueError(
+            f"Tool {tool.name}: only env based api_key is supported in M5"
+        )
+
+    if not provider.api_key_env:
+        raise ValueError(
+            f"Tool {tool.name}: api_key provider must define api_key_env"
+        )
+
+    if provider.inject is None:
+        raise ValueError(
+            f"Tool {tool.name}: api_key provider must define inject"
+        )
+
+    if provider.inject.location != "query":
+        raise ValueError(
+            f"Tool {tool.name}: provider inject location must be query"
+        )
+
+    query_param_name = provider.inject.query_param_name or "api_key"
+    value_template = provider.inject.value_template or "{{ api_key }}"
+    value_template = value_template.replace("{{ api_key }}", "{api_key}")
+
+    api_key_attr = env_to_attr(provider.api_key_env)
+
+    return f'''
+        api_key = settings.{api_key_attr}
+        query_params[{query_param_name!r}] = f"{value_template}"
+'''

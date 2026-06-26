@@ -31,21 +31,50 @@ runtime:
       required: true
       default: "https://jsonplaceholder.typicode.com"
       secret: false
+
     - name: "API_TOKEN"
       required: false
       default: ""
       secret: true
 
+    - name: "DEMO_BEARER_TOKEN"
+      required: false
+      default: "demo-token-123"
+      secret: true
+    
+    - name: "DEMO_API_KEY"
+      required: false
+      default: "demo-api-key-123"
+      secret: true
+
 auth:
   token_providers:
-    - name: "project_bearer_token_env"
+    - name: "demo_bearer_provider"
       type: "bearer_token"
       source: "env"
-      token_env: "API_TOKEN"
+      token_env: "DEMO_BEARER_TOKEN"
       inject:
         location: "header"
         header_name: "Authorization"
         value_template: "Bearer {{ token }}"
+    
+    - name: "demo_api_key_provider"
+      type: "api_key"
+      source: "env"
+      api_key_env: "DEMO_API_KEY"
+      inject:
+        location: "header"
+        header_name: "X-API-Key"
+        value_template: "{{ api_key }}"
+
+    - name: "demo_api_key_query_provider"
+      type: "api_key"
+      source: "env"
+      api_key_env: "DEMO_API_KEY"
+      inject:
+        location: "query"
+        query_param_name: "api_key"
+        value_template: "{{ api_key }}"
 
 security:
   input_validation:
@@ -133,7 +162,7 @@ tools:
       timeout_seconds: 20
     auth:
       type: "bearer_token"
-      token_provider: "project_bearer_token_env"
+      token_provider: "demo_bearer_provider"
       
   - name: "get_post_by_id"
     title: "Get Post By ID"
@@ -248,6 +277,109 @@ tools:
       timeout_seconds: 20
     auth:
       type: "no_auth"
+
+  - name: "secure_get_post_by_id"
+    title: "Secure Get Post By ID"
+    type: "api"
+    enabled: true
+    description: "Fetch one post using bearer token auth from environment."
+    risk_class: "read_only"
+    annotations:
+      read_only: true
+      idempotent: true
+      external_side_effect: false
+      risk_level: "low"
+      requires_confirmation: false
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties:
+        post_id:
+          type: "integer"
+          description: "Post ID."
+      required:
+        - "post_id"
+    output_schema:
+      type: "object"
+    api:
+      method: "GET"
+      base_url_env: "PROJECT_BASE_URL"
+      path: "/posts/{{ input.post_id }}"
+      headers:
+        "Accept": "application/json"
+      timeout_seconds: 20
+    auth:
+      type: "bearer_token"
+      token_provider: "demo_bearer_provider"
+
+  - name: "api_key_get_post_by_id"
+    title: "API Key Get Post By ID"
+    type: "api"
+    enabled: true
+    description: "Fetch one post using API key auth from environment."
+    risk_class: "read_only"
+    annotations:
+      read_only: true
+      idempotent: true
+      external_side_effect: false
+      risk_level: "low"
+      requires_confirmation: false
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties:
+        post_id:
+          type: "integer"
+          description: "Post ID."
+      required:
+        - "post_id"
+    output_schema:
+      type: "object"
+    api:
+      method: "GET"
+      base_url_env: "PROJECT_BASE_URL"
+      path: "/posts/{{ input.post_id }}"
+      headers:
+        "Accept": "application/json"
+      timeout_seconds: 20
+    auth:
+      type: "api_key"
+      token_provider: "demo_api_key_provider"
+
+  - name: "api_key_query_get_post_by_id"
+    title: "API Key Query Get Post By ID"
+    type: "api"
+    enabled: true
+    description: "Fetch one post using API key auth injected as query parameter."
+    risk_class: "read_only"
+    annotations:
+      read_only: true
+      idempotent: true
+      external_side_effect: false
+      risk_level: "low"
+      requires_confirmation: false
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties:
+        post_id:
+          type: "integer"
+          description: "Post ID."
+      required:
+        - "post_id"
+    output_schema:
+      type: "object"
+    api:
+      method: "GET"
+      base_url_env: "PROJECT_BASE_URL"
+      path: "/posts/{{ input.post_id }}"
+      headers:
+        "Accept": "application/json"
+      timeout_seconds: 20
+    auth:
+      type: "api_key"
+      token_provider: "demo_api_key_query_provider"
+
 
 
 resources: []

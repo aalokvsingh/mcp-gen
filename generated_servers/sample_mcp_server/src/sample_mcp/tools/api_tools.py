@@ -14,9 +14,13 @@ def register_api_tools(mcp) -> None:
     """
     Register generated API tools.
 
-    M4 scope:
+    M5 scope:
     - no-auth GET tools
     - no-auth POST JSON tools
+    - bearer token from env
+    - api key from env
+    - header auth injection
+    - query auth injection
     - supports function input parameters
     - supports path template rendering
     - supports query parameters
@@ -30,14 +34,39 @@ def register_api_tools(mcp) -> None:
         """
         base_url = settings.project_base_url.rstrip("/")
         url = f"{base_url}/posts/1"
+        headers = {'Accept': 'application/json'}
+        query_params = {}
 
         client = ApiClient(timeout_seconds=20)
 
         return client.request(
             method="GET",
             url=url,
-            headers={'Accept': 'application/json'},
-            query_params={},
+            headers=headers,
+            query_params=query_params,
+            json_body=None,
+        )
+
+    @mcp.tool()
+    def search_items(query: str) -> dict:
+        """
+        Search items using bearer token from environment.
+        """
+        base_url = settings.project_base_url.rstrip("/")
+        url = f"{base_url}/items/search"
+        headers = {'Accept': 'application/json'}
+        query_params = {'q': query}
+
+        token = settings.demo_bearer_token
+        headers['Authorization'] = f"Bearer {token}"
+
+        client = ApiClient(timeout_seconds=20)
+
+        return client.request(
+            method="GET",
+            url=url,
+            headers=headers,
+            query_params=query_params,
             json_body=None,
         )
 
@@ -48,14 +77,16 @@ def register_api_tools(mcp) -> None:
         """
         base_url = settings.project_base_url.rstrip("/")
         url = f"{base_url}/posts/{post_id}"
+        headers = {'Accept': 'application/json'}
+        query_params = {}
 
         client = ApiClient(timeout_seconds=20)
 
         return client.request(
             method="GET",
             url=url,
-            headers={'Accept': 'application/json'},
-            query_params={},
+            headers=headers,
+            query_params=query_params,
             json_body=None,
         )
 
@@ -66,14 +97,16 @@ def register_api_tools(mcp) -> None:
         """
         base_url = settings.project_base_url.rstrip("/")
         url = f"{base_url}/posts"
+        headers = {'Accept': 'application/json'}
+        query_params = {'userId': user_id}
 
         client = ApiClient(timeout_seconds=20)
 
         return client.request(
             method="GET",
             url=url,
-            headers={'Accept': 'application/json'},
-            query_params={'userId': user_id},
+            headers=headers,
+            query_params=query_params,
             json_body=None,
         )
 
@@ -84,14 +117,85 @@ def register_api_tools(mcp) -> None:
         """
         base_url = settings.project_base_url.rstrip("/")
         url = f"{base_url}/posts"
+        headers = {'Accept': 'application/json', 'Content-Type': 'application/json'}
+        query_params = {}
 
         client = ApiClient(timeout_seconds=20)
 
         return client.request(
             method="POST",
             url=url,
-            headers={'Accept': 'application/json', 'Content-Type': 'application/json'},
-            query_params={},
+            headers=headers,
+            query_params=query_params,
             json_body={'title': title, 'body': body, 'userId': user_id},
+        )
+
+    @mcp.tool()
+    def secure_get_post_by_id(post_id: int) -> dict:
+        """
+        Fetch one post using bearer token auth from environment.
+        """
+        base_url = settings.project_base_url.rstrip("/")
+        url = f"{base_url}/posts/{post_id}"
+        headers = {'Accept': 'application/json'}
+        query_params = {}
+
+        token = settings.demo_bearer_token
+        headers['Authorization'] = f"Bearer {token}"
+
+        client = ApiClient(timeout_seconds=20)
+
+        return client.request(
+            method="GET",
+            url=url,
+            headers=headers,
+            query_params=query_params,
+            json_body=None,
+        )
+
+    @mcp.tool()
+    def api_key_get_post_by_id(post_id: int) -> dict:
+        """
+        Fetch one post using API key auth from environment.
+        """
+        base_url = settings.project_base_url.rstrip("/")
+        url = f"{base_url}/posts/{post_id}"
+        headers = {'Accept': 'application/json'}
+        query_params = {}
+
+        api_key = settings.demo_api_key
+        headers['X-API-Key'] = f"{api_key}"
+
+        client = ApiClient(timeout_seconds=20)
+
+        return client.request(
+            method="GET",
+            url=url,
+            headers=headers,
+            query_params=query_params,
+            json_body=None,
+        )
+
+    @mcp.tool()
+    def api_key_query_get_post_by_id(post_id: int) -> dict:
+        """
+        Fetch one post using API key auth injected as query parameter.
+        """
+        base_url = settings.project_base_url.rstrip("/")
+        url = f"{base_url}/posts/{post_id}"
+        headers = {'Accept': 'application/json'}
+        query_params = {}
+
+        api_key = settings.demo_api_key
+        query_params['api_key'] = f"{api_key}"
+
+        client = ApiClient(timeout_seconds=20)
+
+        return client.request(
+            method="GET",
+            url=url,
+            headers=headers,
+            query_params=query_params,
+            json_body=None,
         )
 
