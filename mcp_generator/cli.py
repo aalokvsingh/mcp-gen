@@ -93,21 +93,23 @@ def generate(
 @app.command()
 def planned():
     """Show planned generator milestones."""
-    milestones = [
-        "M0 Project Bootstrap",
-        "M1 Spec Parser and Validator",
-        "M2 Empty MCP Server Generator",
-        "M3 No-Auth API Tool Generator",
-        "M4 All API Method Generator",
-        "M5 Safety Layer",
-        "M6 Env Token Providers",
-        "M7 Runtime Auth Tools",
-        "M8 Refresh Token and Expiry",
-        "M9 Test Generator",
-        "M10 Docker Multi-Server Runtime",
-        "M11 LangGraph / SLIM Client Config Generator",
-        "M12 Generator FastAPI Service",
-        "M13 Production Hardening",
-    ]
-    for item in milestones:
+    PLANNED_MILESTONES = [
+    "M0 Project Bootstrap                              DONE",
+    "M1 Spec Parser and Validator                      DONE",
+    "M2 Empty MCP Server Generator                     DONE",
+    "M3 No-Auth API Tool Generator                     DONE",
+    "M4 API Method Generator: GET params + POST body   DONE",
+    "M5 Env Auth Providers: bearer/api-key             DONE",
+    "M6 Generated Test Suite                           DONE",
+    "M7 Generated Docs and README                      DONE",
+    "M8 Safety Layer and Strong Validation             NEXT",
+    "M9 Runtime Auth Tools                             FUTURE",
+    "M10 Refresh Token and Expiry                      FUTURE",
+    "M11 Docker Multi-Server Runtime                   FUTURE",
+    "M12 LangGraph / SLIM Client Config Generator      FUTURE",
+    "M13 Generator FastAPI Service                     FUTURE",
+    "M14 Production Hardening                          FUTURE",
+    "M15 CI/CD and Deployment                           FUTURE",]
+    
+    for item in PLANNED_MILESTONES:
         console.print(f"- {item}")
