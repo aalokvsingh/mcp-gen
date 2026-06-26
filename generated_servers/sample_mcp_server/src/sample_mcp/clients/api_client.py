@@ -15,8 +15,10 @@ class ApiClient:
     """
     Simple generated API client.
 
-    M3 scope:
+    M4 scope:
     - Supports no-auth GET tools.
+    - Supports query parameters.
+    - Supports JSON request body for POST tools.
     - Auth support will come in later milestones.
     """
 
@@ -29,14 +31,16 @@ class ApiClient:
         url: str,
         headers: dict[str, str] | None = None,
         query_params: dict[str, Any] | None = None,
+        json_body: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         try:
             with httpx.Client(timeout=self.timeout_seconds) as client:
                 response = client.request(
                     method=method,
                     url=url,
-                    headers=headers,
-                    params=query_params,
+                    headers=headers or {},
+                    params=query_params or {},
+                    json=json_body,
                 )
 
             return {

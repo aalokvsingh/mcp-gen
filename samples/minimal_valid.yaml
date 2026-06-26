@@ -134,6 +134,121 @@ tools:
     auth:
       type: "bearer_token"
       token_provider: "project_bearer_token_env"
+      
+  - name: "get_post_by_id"
+    title: "Get Post By ID"
+    type: "api"
+    enabled: true
+    description: "Fetch one post by post ID using no-auth GET path parameter."
+    risk_class: "read_only"
+    annotations:
+      read_only: true
+      idempotent: true
+      external_side_effect: false
+      risk_level: "low"
+      requires_confirmation: false
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties:
+        post_id:
+          type: "integer"
+          description: "Post ID."
+      required:
+        - "post_id"
+    output_schema:
+      type: "object"
+    api:
+      method: "GET"
+      base_url_env: "PROJECT_BASE_URL"
+      path: "/posts/{{ input.post_id }}"
+      headers:
+        "Accept": "application/json"
+      timeout_seconds: 20
+    auth:
+      type: "no_auth"
+
+  - name: "search_posts_by_user"
+    title: "Search Posts By User"
+    type: "api"
+    enabled: true
+    description: "Fetch posts using userId query parameter."
+    risk_class: "read_only"
+    annotations:
+      read_only: true
+      idempotent: true
+      external_side_effect: false
+      risk_level: "low"
+      requires_confirmation: false
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties:
+        user_id:
+          type: "integer"
+          description: "User ID."
+      required:
+        - "user_id"
+    output_schema:
+      type: "object"
+    api:
+      method: "GET"
+      base_url_env: "PROJECT_BASE_URL"
+      path: "/posts"
+      headers:
+        "Accept": "application/json"
+      query_params:
+        userId: "{{ input.user_id }}"
+      timeout_seconds: 20
+    auth:
+      type: "no_auth"
+
+  - name: "create_post"
+    title: "Create Post"
+    type: "api"
+    enabled: true
+    description: "Create a post using POST JSON body."
+    risk_class: "write_action"
+    annotations:
+      read_only: false
+      idempotent: false
+      external_side_effect: true
+      risk_level: "medium"
+      requires_confirmation: true
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties:
+        title:
+          type: "string"
+          description: "Post title."
+        body:
+          type: "string"
+          description: "Post body."
+        user_id:
+          type: "integer"
+          description: "User ID."
+      required:
+        - "title"
+        - "body"
+        - "user_id"
+    output_schema:
+      type: "object"
+    api:
+      method: "POST"
+      base_url_env: "PROJECT_BASE_URL"
+      path: "/posts"
+      headers:
+        "Accept": "application/json"
+        "Content-Type": "application/json"
+      body:
+        title: "{{ input.title }}"
+        body: "{{ input.body }}"
+        userId: "{{ input.user_id }}"
+      timeout_seconds: 20
+    auth:
+      type: "no_auth"
+
 
 resources: []
 prompts: []

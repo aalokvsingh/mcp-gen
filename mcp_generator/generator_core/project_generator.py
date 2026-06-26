@@ -375,8 +375,10 @@ class ApiClient:
     """
     Simple generated API client.
 
-    M3 scope:
+    M4 scope:
     - Supports no-auth GET tools.
+    - Supports query parameters.
+    - Supports JSON request body for POST tools.
     - Auth support will come in later milestones.
     """
 
@@ -389,14 +391,16 @@ class ApiClient:
         url: str,
         headers: dict[str, str] | None = None,
         query_params: dict[str, Any] | None = None,
+        json_body: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         try:
             with httpx.Client(timeout=self.timeout_seconds) as client:
                 response = client.request(
                     method=method,
                     url=url,
-                    headers=headers,
-                    params=query_params,
+                    headers=headers or {},
+                    params=query_params or {},
+                    json=json_body,
                 )
 
             return {
@@ -451,41 +455,49 @@ def render_api_tools_py(spec: McpProjectSpec) -> str:
         if tool.auth.type != "no_auth":
             continue
 
-        if tool.api.method != "GET":
+        method = tool.api.method.upper()
+
+        if method not in {"GET", "POST"}:
             continue
 
-        function_name = tool.name
+        function_signature = build_tool_function_signature(tool)
         description = tool.description or tool.title or tool.name
         base_url_env_attr = env_to_attr(tool.api.base_url_env)
-        path = tool.api.path
-        timeout_seconds = tool.api.timeout_seconds
 
+        rendered_path = render_template_expression(tool.api.path)
+
+        timeout_seconds = tool.api.timeout_seconds
         headers = dict(tool.api.headers or {})
-        query_params = dict(tool.api.query_params or {})
+        query_params_expr = render_query_params(dict(tool.api.query_params or {}))
+
+        json_body_expr = "None"
+        if method == "POST":
+            json_body_expr = render_query_params(dict(tool.api.body or {}))
 
         tool_block = f'''
     @mcp.tool()
-    def {function_name}() -> dict:
+    def {function_signature}:
         """
         {escape_triple_quotes(description)}
         """
         base_url = settings.{base_url_env_attr}.rstrip("/")
-        url = f"{{base_url}}{path}"
+        url = f"{{base_url}}{rendered_path}"
 
         client = ApiClient(timeout_seconds={timeout_seconds})
 
         return client.request(
-            method="GET",
+            method="{method}",
             url=url,
             headers={headers!r},
-            query_params={query_params!r},
+            query_params={query_params_expr},
+            json_body={json_body_expr},
         )
 '''
         tool_blocks.append(tool_block)
 
     if not tool_blocks:
         tool_blocks.append('''
-    # No no-auth GET API tools found in specification for M3.
+    # No supported no-auth API tools found in specification.
     return None
 ''')
 
@@ -500,14 +512,115 @@ def register_api_tools(mcp) -> None:
     """
     Register generated API tools.
 
-    M3 scope:
-    - only no-auth GET tools
-    - no input parameters yet
-    - no path/query template rendering yet
+    M4 scope:
+    - no-auth GET tools
+    - no-auth POST JSON tools
+    - supports function input parameters
+    - supports path template rendering
+    - supports query parameters
+    - supports JSON body rendering
     """
 {''.join(tool_blocks)}
 '''
 
 
+
 def escape_triple_quotes(value: str) -> str:
     return value.replace('"""', '\\"\\"\\"')
+
+
+def render_template_expression(template: str) -> str:
+    """
+    Convert simple YAML template syntax into generated Python f-string expression.
+
+    Example:
+        /posts/{{ input.post_id }}
+    becomes:
+        /posts/{post_id}
+    """
+    return re.sub(
+        r"\{\{\s*input\.([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}",
+        r"{\1}",
+        template,
+    )
+
+def get_python_type(json_schema_type: str | None) -> str:
+    """
+    Convert JSON schema type to Python type annotation.
+    """
+    mapping = {
+        "string": "str",
+        "integer": "int",
+        "number": "float",
+        "boolean": "bool",
+        "array": "list",
+        "object": "dict",
+    }
+
+    return mapping.get(json_schema_type or "string", "str")
+
+
+def build_tool_function_signature(tool) -> str:
+    """
+    Build generated MCP tool function signature from input_schema.
+
+    If no input properties:
+        public_health_check() -> dict
+
+    If input properties:
+        get_post_by_id(post_id: int) -> dict
+    """
+    properties = tool.input_schema.get("properties", {}) or {}
+
+    if not properties:
+        return f"{tool.name}() -> dict"
+
+    params: list[str] = []
+
+    for param_name, param_schema in properties.items():
+        json_type = param_schema.get("type", "string")
+        python_type = get_python_type(json_type)
+        params.append(f"{param_name}: {python_type}")
+
+    return f"{tool.name}({', '.join(params)}) -> dict"
+
+def render_python_value(value) -> str:
+    """
+    Convert YAML template value into generated Python expression.
+
+    Example:
+        "{{ input.user_id }}" -> user_id
+        "fixed" -> "fixed"
+        10 -> 10
+    """
+    if isinstance(value, str):
+        match = re.fullmatch(
+            r"\{\{\s*input\.([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}",
+            value,
+        )
+        if match:
+            return match.group(1)
+
+        return repr(value)
+
+    return repr(value)
+
+
+def render_query_params(query_params: dict) -> str:
+    """
+    Convert spec query_params into generated Python dictionary expression.
+
+    Example:
+        {"userId": "{{ input.user_id }}"}
+    becomes:
+        {"userId": user_id}
+    """
+    if not query_params:
+        return "{}"
+
+    items: list[str] = []
+
+    for key, value in query_params.items():
+        items.append(f"{key!r}: {render_python_value(value)}")
+
+    return "{" + ", ".join(items) + "}"

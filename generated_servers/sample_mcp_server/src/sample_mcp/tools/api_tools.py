@@ -14,10 +14,13 @@ def register_api_tools(mcp) -> None:
     """
     Register generated API tools.
 
-    M3 scope:
-    - only no-auth GET tools
-    - no input parameters yet
-    - no path/query template rendering yet
+    M4 scope:
+    - no-auth GET tools
+    - no-auth POST JSON tools
+    - supports function input parameters
+    - supports path template rendering
+    - supports query parameters
+    - supports JSON body rendering
     """
 
     @mcp.tool()
@@ -35,5 +38,60 @@ def register_api_tools(mcp) -> None:
             url=url,
             headers={'Accept': 'application/json'},
             query_params={},
+            json_body=None,
+        )
+
+    @mcp.tool()
+    def get_post_by_id(post_id: int) -> dict:
+        """
+        Fetch one post by post ID using no-auth GET path parameter.
+        """
+        base_url = settings.project_base_url.rstrip("/")
+        url = f"{base_url}/posts/{post_id}"
+
+        client = ApiClient(timeout_seconds=20)
+
+        return client.request(
+            method="GET",
+            url=url,
+            headers={'Accept': 'application/json'},
+            query_params={},
+            json_body=None,
+        )
+
+    @mcp.tool()
+    def search_posts_by_user(user_id: int) -> dict:
+        """
+        Fetch posts using userId query parameter.
+        """
+        base_url = settings.project_base_url.rstrip("/")
+        url = f"{base_url}/posts"
+
+        client = ApiClient(timeout_seconds=20)
+
+        return client.request(
+            method="GET",
+            url=url,
+            headers={'Accept': 'application/json'},
+            query_params={'userId': user_id},
+            json_body=None,
+        )
+
+    @mcp.tool()
+    def create_post(title: str, body: str, user_id: int) -> dict:
+        """
+        Create a post using POST JSON body.
+        """
+        base_url = settings.project_base_url.rstrip("/")
+        url = f"{base_url}/posts"
+
+        client = ApiClient(timeout_seconds=20)
+
+        return client.request(
+            method="POST",
+            url=url,
+            headers={'Accept': 'application/json', 'Content-Type': 'application/json'},
+            query_params={},
+            json_body={'title': title, 'body': body, 'userId': user_id},
         )
 
