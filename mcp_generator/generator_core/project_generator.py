@@ -50,6 +50,14 @@ def generate_empty_server(spec: McpProjectSpec, output_dir: Path) -> list[Path]:
     write_file(f"src/{package_name}/tools/api_tools.py", render_api_tools_py(spec))
 
     write_file("tests/test_server_import.py", render_import_test(spec))
+    write_file(
+        "tests/test_generated_tools_registration.py",
+        render_generated_tools_registration_test(spec),
+    )
+    write_file(
+        "tests/test_auth_injection.py",
+        render_auth_injection_test(spec),
+    )
 
     return created_files
 
@@ -351,6 +359,192 @@ def render_import_test(spec: McpProjectSpec) -> str:
     import {spec.server.package_name}.server as server
 
     assert server.mcp is not None
+'''
+
+def render_generated_tools_registration_test(spec: McpProjectSpec) -> str:
+    package_name = spec.server.package_name
+
+    expected_tool_names: list[str] = []
+
+    for tool in spec.tools:
+        if not tool.enabled:
+            continue
+
+        if tool.type != "api":
+            continue
+
+        if tool.api is None:
+            continue
+
+        if tool.auth.type not in {"no_auth", "bearer_token", "api_key"}:
+            continue
+
+        method = tool.api.method.upper()
+
+        if method not in {"GET", "POST"}:
+            continue
+
+        expected_tool_names.append(tool.name)
+
+    expected_tool_names_repr = repr(expected_tool_names)
+
+    return f'''from {package_name}.tools import api_tools
+
+
+class DummyMcp:
+    def __init__(self):
+        self.registered_tools = {{}}
+
+    def tool(self):
+        def decorator(func):
+            self.registered_tools[func.__name__] = func
+            return func
+
+        return decorator
+
+
+def test_generated_api_tools_are_registered():
+    dummy_mcp = DummyMcp()
+
+    api_tools.register_api_tools(dummy_mcp)
+
+    expected_tool_names = {expected_tool_names_repr}
+
+    for tool_name in expected_tool_names:
+        assert tool_name in dummy_mcp.registered_tools
+'''
+
+def render_auth_injection_test(spec: McpProjectSpec) -> str:
+    package_name = spec.server.package_name
+
+    bearer_tool_name = None
+    api_key_header_tool_name = None
+    api_key_query_tool_name = None
+
+    for tool in spec.tools:
+        if not tool.enabled:
+            continue
+
+        if tool.type != "api":
+            continue
+
+        if tool.api is None:
+            continue
+
+        provider = find_token_provider(spec, tool.auth.token_provider)
+
+        if tool.auth.type == "bearer_token":
+            bearer_tool_name = tool.name
+
+        elif tool.auth.type == "api_key" and provider and provider.inject:
+            if provider.inject.location == "header":
+                api_key_header_tool_name = tool.name
+            elif provider.inject.location == "query":
+                api_key_query_tool_name = tool.name
+
+    return f'''from {package_name}.tools import api_tools
+
+
+class DummyMcp:
+    def __init__(self):
+        self.registered_tools = {{}}
+
+    def tool(self):
+        def decorator(func):
+            self.registered_tools[func.__name__] = func
+            return func
+
+        return decorator
+
+
+class FakeApiClient:
+    calls = []
+
+    def __init__(self, timeout_seconds: int = 20):
+        self.timeout_seconds = timeout_seconds
+
+    def request(
+        self,
+        method,
+        url,
+        headers=None,
+        query_params=None,
+        json_body=None,
+    ):
+        self.__class__.calls.append(
+            {{
+                "method": method,
+                "url": url,
+                "headers": headers or {{}},
+                "query_params": query_params or {{}},
+                "json_body": json_body,
+            }}
+        )
+
+        return {{
+            "status": "ok",
+            "status_code": 200,
+            "data": {{}},
+            "error_code": None,
+            "message": "fake request completed",
+            "retriable": False,
+        }}
+
+
+def register_tools(monkeypatch):
+    FakeApiClient.calls = []
+
+    monkeypatch.setattr(api_tools, "ApiClient", FakeApiClient)
+
+    dummy_mcp = DummyMcp()
+    api_tools.register_api_tools(dummy_mcp)
+
+    return dummy_mcp.registered_tools
+
+
+def test_bearer_token_header_injection(monkeypatch):
+    tools = register_tools(monkeypatch)
+
+    tool_name = {bearer_tool_name!r}
+
+    if tool_name is None:
+        return
+
+    tools[tool_name](post_id=1)
+
+    call = FakeApiClient.calls[-1]
+
+    assert call["headers"]["Authorization"] == "Bearer demo-token-123"
+
+
+def test_api_key_header_injection(monkeypatch):
+    tools = register_tools(monkeypatch)
+
+    tool_name = {api_key_header_tool_name!r}
+
+    if tool_name is None:
+        return
+
+    tools[tool_name](post_id=1)
+
+    call = FakeApiClient.calls[-1]
+
+    assert call["headers"]["X-API-Key"] == "demo-api-key-123"
+
+
+def test_api_key_query_injection(monkeypatch):
+    tools = register_tools(monkeypatch)
+
+    tool_name = {api_key_query_tool_name!r}
+
+    if tool_name is None:
+        return
+
+    tools[tool_name](post_id=1)
+
+    call = FakeApiClient.calls[-1]
+
+    assert call["query_params"]["api_key"] == "demo-api-key-123"
 '''
 
 
