@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
 from mcp_generator.generator_core.models import McpProjectSpec
 
@@ -33,6 +34,7 @@ def generate_empty_server(spec: McpProjectSpec, output_dir: Path) -> list[Path]:
 
     write_file("pyproject.toml", render_pyproject(spec))
     write_file("README.md", render_readme(spec))
+    write_file("docs/tool_catalogue.md", render_tool_catalogue_md(spec))
     write_file(".env.example", render_env_example(spec))
     write_file(".gitignore", render_gitignore())
     write_file(".dockerignore", render_dockerignore())
@@ -108,57 +110,273 @@ def render_readme(spec: McpProjectSpec) -> str:
     endpoint = spec.server.transport.endpoint
     title = spec.metadata.display_name or spec.server.name
 
+    enabled_api_tools = [
+        tool
+        for tool in spec.tools
+        if tool.enabled and tool.type == "api" and tool.api is not None
+    ]
+
     lines = [
         f"# {title}",
         "",
-        "Generated MCP server skeleton.",
+        "Generated MCP server from specification.",
         "",
         "## Server",
         "",
         f"- Name: `{spec.server.name}`",
         f"- Package: `{package_name}`",
+        f"- Version: `{spec.server.version}`",
         f"- Transport: `{spec.server.transport.type}`",
         f"- Endpoint: `{endpoint}`",
+        f"- API tools: `{len(enabled_api_tools)}`",
+        f"- Auth providers: `{len(spec.auth.token_providers)}`",
         "",
-        "## Run locally",
-        "",
-        "```bash",
-        "python -m venv .venv",
-        ".venv\\Scripts\\activate",
-        'pip install -e ".[dev]"',
-        f"python -m {package_name}.server",
-        "```",
-        "",
-        "On Linux/Mac:",
-        "",
-        "```bash",
-        "source .venv/bin/activate",
-        'pip install -e ".[dev]"',
-        f"python -m {package_name}.server",
-        "```",
-        "",
-        "## Docker",
-        "",
-        "```bash",
-        f"docker build -t {spec.server.name} .",
-        f"docker run -p 8083:8080 --env-file .env {spec.server.name}",
-        "```",
-        "",
-        "The generated Docker image runs internally on port `8080`.",
-        "",
-        "## MCP URL",
+        "## Generated Files",
         "",
         "```text",
-        f"http://localhost:8083{endpoint}",
+        ".",
+        "├── docs/",
+        "│   └── tool_catalogue.md",
+        "├── src/",
+        f"│   └── {package_name}/",
+        "│       ├── server.py",
+        "│       ├── config.py",
+        "│       ├── clients/",
+        "│       │   └── api_client.py",
+        "│       └── tools/",
+        "│           └── api_tools.py",
+        "└── tests/",
+        "    ├── test_server_import.py",
+        "    ├── test_generated_tools_registration.py",
+        "    └── test_auth_injection.py",
         "```",
         "",
-        "## Current scope",
+        "## Tool Catalogue",
         "",
-        "This is Milestone 2: empty MCP server skeleton.",
+        "See generated tool documentation:",
         "",
-        "Tool generation starts in Milestone 3.",
+        "```text",
+        "docs/tool_catalogue.md",
+        "```",
+        "",
+        "The catalogue contains tool names, API methods, paths, input fields, query/body fields, auth type, token provider, and risk class.",
+        "",
+        "## Environment",
+        "",
+        "Copy environment template:",
+        "",
+        "```bash",
+        "cp .env.example .env",
+        "```",
+        "",
+        "Then update `.env` with real values.",
+        "",
+        "Configured environment variables:",
         "",
     ]
+
+    for env in spec.runtime.environment:
+        secret_text = "secret" if env.secret else "non-secret"
+        required_text = "required" if env.required else "optional"
+        lines.append(f"- `{env.name}` — {required_text}, {secret_text}")
+
+    lines.extend(
+        [
+            "",
+            "## Run Locally",
+            "",
+            "```bash",
+            "python -m venv .venv",
+            "source .venv/bin/activate",
+            'pip install -e ".[dev]"',
+            f"python -m {package_name}.server",
+            "```",
+            "",
+            "For Windows PowerShell:",
+            "",
+            "```powershell",
+            "python -m venv .venv",
+            ".venv\\Scripts\\Activate.ps1",
+            'pip install -e ".[dev]"',
+            f"python -m {package_name}.server",
+            "```",
+            "",
+            "## MCP URL",
+            "",
+            "```text",
+            f"http://localhost:{spec.server.transport.port}{endpoint}",
+            "```",
+            "",
+            "## Run Tests",
+            "",
+            "```bash",
+            "pytest",
+            "```",
+            "",
+            "Generated tests verify:",
+            "",
+            "- Server imports correctly",
+            "- Generated tools are registered correctly",
+            "- Bearer token header injection",
+            "- API key header injection",
+            "- API key query parameter injection",
+            "",
+            "## Docker",
+            "",
+            "```bash",
+            f"docker build -t {spec.server.name} .",
+            f"docker run -p {spec.server.transport.port}:8080 --env-file .env {spec.server.name}",
+            "```",
+            "",
+            "The generated Docker image runs internally on port `8080`.",
+            "",
+            "## Generated API Tool Summary",
+            "",
+            "| Tool | Method | Path | Auth |",
+            "|---|---|---|---|",
+        ]
+    )
+
+    for tool in enabled_api_tools:
+        lines.append(
+            "| "
+            + " | ".join(
+                [
+                    md_escape(tool.name),
+                    md_escape(tool.api.method if tool.api else ""),
+                    md_escape(tool.api.path if tool.api else ""),
+                    md_escape(tool.auth.type),
+                ]
+            )
+            + " |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "## Important Notes",
+            "",
+            "- Generated files should not be manually edited.",
+            "- Move custom logic into a protected/custom directory before modifying.",
+            "- Secrets should be supplied through environment variables, not committed in source code.",
+            "- Advanced auth flows such as login-token, OAuth2, refresh-token, and per-user identity propagation are not part of this generated server milestone yet.",
+            "",
+        ]
+    )
+
+    return "\n".join(lines)
+    
+
+def render_tool_catalogue_md(spec: McpProjectSpec) -> str:
+    title = spec.metadata.display_name or spec.server.name
+
+    lines: list[str] = [
+        f"# Tool Catalogue - {title}",
+        "",
+        "This file is generated from the MCP server specification.",
+        "",
+        "## Server",
+        "",
+        f"- Server name: `{spec.server.name}`",
+        f"- Package: `{spec.server.package_name}`",
+        f"- Version: `{spec.server.version}`",
+        f"- Transport: `{spec.server.transport.type}`",
+        f"- Endpoint: `{spec.server.transport.endpoint}`",
+        "",
+        "## Tools",
+        "",
+        "| Tool | Title | Method | Path | Auth | Provider | Inputs | Query Params | Body Fields | Risk |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+
+    for tool in spec.tools:
+        if not tool.enabled:
+            continue
+
+        if tool.type != "api":
+            continue
+
+        if tool.api is None:
+            continue
+
+        inputs = render_schema_field_list(tool.input_schema)
+        query_params = render_mapping_keys(tool.api.query_params or {})
+        body_fields = render_mapping_keys(tool.api.body or {})
+
+        lines.append(
+            "| "
+            + " | ".join(
+                [
+                    md_escape(tool.name),
+                    md_escape(tool.title or ""),
+                    md_escape(tool.api.method),
+                    md_escape(tool.api.path),
+                    md_escape(tool.auth.type),
+                    md_escape(tool.auth.token_provider or ""),
+                    md_escape(inputs),
+                    md_escape(query_params),
+                    md_escape(body_fields),
+                    md_escape(tool.risk_class or ""),
+                ]
+            )
+            + " |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "## Auth Providers",
+            "",
+            "| Provider | Type | Source | Inject Location | Header | Query Param | Secret Env |",
+            "|---|---|---|---|---|---|---|",
+        ]
+    )
+
+    for provider in spec.auth.token_providers:
+        inject_location = ""
+        header_name = ""
+        query_param_name = ""
+
+        if provider.inject is not None:
+            inject_location = provider.inject.location
+            header_name = provider.inject.header_name or ""
+            query_param_name = provider.inject.query_param_name or ""
+
+        secret_env = (
+            provider.token_env
+            or provider.api_key_env
+            or provider.username_env
+            or provider.password_env
+            or ""
+        )
+
+        lines.append(
+            "| "
+            + " | ".join(
+                [
+                    md_escape(provider.name),
+                    md_escape(provider.type),
+                    md_escape(provider.source),
+                    md_escape(inject_location),
+                    md_escape(header_name),
+                    md_escape(query_param_name),
+                    md_escape(secret_env),
+                ]
+            )
+            + " |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "## Notes",
+            "",
+            "- This document is generated. Do not manually edit it unless you move it to a custom/protected location.",
+            "- Secret values are not printed here. Only environment variable names are shown.",
+            "- Tool implementation is generated under `src/<package>/tools/api_tools.py`.",
+            "",
+        ]
+    )
 
     return "\n".join(lines)
 
@@ -1023,3 +1241,41 @@ def render_api_key_query_param_code(spec: McpProjectSpec, tool) -> str:
         api_key = settings.{api_key_attr}
         query_params[{query_param_name!r}] = f"{value_template}"
 '''
+
+def md_escape(value: object) -> str:
+    """
+    Escape markdown table separator characters.
+    """
+    text = "" if value is None else str(value)
+    return text.replace("|", "\\|").replace("\n", " ")
+
+
+def render_schema_field_list(schema: dict[str, Any]) -> str:
+    """
+    Render input_schema properties as: field:type, field2:type2
+    """
+    properties = schema.get("properties", {}) or {}
+
+    if not properties:
+        return ""
+
+    fields: list[str] = []
+
+    required_fields = set(schema.get("required", []) or [])
+
+    for field_name, field_schema in properties.items():
+        field_type = field_schema.get("type", "string")
+        required_marker = "required" if field_name in required_fields else "optional"
+        fields.append(f"{field_name}:{field_type}:{required_marker}")
+
+    return ", ".join(fields)
+
+
+def render_mapping_keys(mapping: dict[str, Any]) -> str:
+    """
+    Render mapping keys for query/body fields.
+    """
+    if not mapping:
+        return ""
+
+    return ", ".join(str(key) for key in mapping.keys())
