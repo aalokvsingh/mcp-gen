@@ -1,0 +1,14 @@
+Metadata-Version: 2.4
+Name: mcp-generator-service
+Version: 0.1.0
+Summary: Company MCP server generator service - parser and validator starter.
+Requires-Python: >=3.10
+Requires-Dist: pydantic>=2.7
+Requires-Dist: PyYAML>=6.0
+Requires-Dist: typer>=0.12
+Requires-Dist: rich>=13.7
+Requires-Dist: jinja2>=3.1
+Provides-Extra: dev
+Requires-Dist: pytest>=8.0; extra == "dev"
+Requires-Dist: ruff>=0.5; extra == "dev"
+Requires-Dist: black>=24.0; extra == "dev"

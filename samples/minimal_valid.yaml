@@ -1,0 +1,160 @@
+schema_version: "1.0"
+
+metadata:
+  project_name: "sample_mcp_server"
+  display_name: "Sample MCP Server"
+  description: "Minimal valid MCP spec for validator testing."
+  owner: "platform-ai-team"
+  version: "1.0.0"
+  tags:
+    - "mcp"
+    - "sample"
+
+server:
+  name: "sample_mcp_server"
+  package_name: "sample_mcp"
+  language: "python"
+  framework: "fastmcp"
+  version: "0.1.0"
+  transport:
+    type: "streamable_http"
+    host: "0.0.0.0"
+    port: 8080
+    endpoint: "/mcp"
+
+runtime:
+  python:
+    version: "3.11"
+    dependency_manager: "pip"
+  environment:
+    - name: "PROJECT_BASE_URL"
+      required: true
+      default: "https://jsonplaceholder.typicode.com"
+      secret: false
+    - name: "API_TOKEN"
+      required: false
+      default: ""
+      secret: true
+
+auth:
+  token_providers:
+    - name: "project_bearer_token_env"
+      type: "bearer_token"
+      source: "env"
+      token_env: "API_TOKEN"
+      inject:
+        location: "header"
+        header_name: "Authorization"
+        value_template: "Bearer {{ token }}"
+
+security:
+  input_validation:
+    enabled: true
+    mode: "strict"
+    reject_unknown_fields: true
+  secret_redaction:
+    enabled: true
+    mask_value: "<redacted>"
+    redact_keys:
+      - "token"
+      - "Authorization"
+      - "password"
+
+observability:
+  logging:
+    enabled: true
+    level: "INFO"
+    format: "json"
+    log_to: "stderr"
+
+response_envelope:
+  enabled: true
+
+tools:
+  - name: "public_health_check"
+    title: "Public Health Check"
+    type: "api"
+    enabled: true
+    description: "Public health check endpoint without authentication."
+    risk_class: "read_only"
+    annotations:
+      read_only: true
+      idempotent: true
+      external_side_effect: false
+      risk_level: "low"
+      requires_confirmation: false
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties: {}
+      required: []
+    output_schema:
+      type: "object"
+    api:
+      method: "GET"
+      base_url_env: "PROJECT_BASE_URL"
+      path: "/posts/1"
+      headers:
+        "Accept": "application/json"
+      timeout_seconds: 20
+    auth:
+      type: "no_auth"
+
+  - name: "search_items"
+    title: "Search Items"
+    type: "api"
+    enabled: true
+    description: "Search items using bearer token from environment."
+    risk_class: "read_only"
+    annotations:
+      read_only: true
+      idempotent: true
+      external_side_effect: false
+      risk_level: "low"
+      requires_confirmation: false
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties:
+        query:
+          type: "string"
+      required:
+        - "query"
+    output_schema:
+      type: "object"
+    api:
+      method: "GET"
+      base_url_env: "PROJECT_BASE_URL"
+      path: "/items/search"
+      headers:
+        "Accept": "application/json"
+      query_params:
+        q: "{{ input.query }}"
+      timeout_seconds: 20
+    auth:
+      type: "bearer_token"
+      token_provider: "project_bearer_token_env"
+
+resources: []
+prompts: []
+
+generation:
+  mode: "create_or_update"
+  overwrite_policy: "generated_only"
+
+testing:
+  unit_tests:
+    enabled: true
+    framework: "pytest"
+
+deployment:
+  docker:
+    enabled: true
+    base_image: "python:3.11-slim"
+  kubernetes:
+    enabled: false
+
+documentation:
+  generate_readme: true
+  generate_tool_catalogue: true
+  generate_auth_flow_doc: true
