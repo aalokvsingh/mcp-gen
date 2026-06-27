@@ -6,9 +6,41 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from sample_mcp.auth import runtime_token_store
 from sample_mcp.clients.api_client import ApiClient
 from sample_mcp.config import settings
+
+
+def extract_json_path(data: Any, path: str) -> Any:
+    """
+    Very small JSON-path helper.
+
+    Supported:
+    - $.access_token
+    - $.refresh_token
+    - $.expires_in
+    - $.data.access_token
+    """
+    if data is None:
+        return None
+
+    if not path.startswith("$."):
+        return None
+
+    current = data
+
+    for part in path[2:].split("."):
+        if not isinstance(current, dict):
+            return None
+
+        current = current.get(part)
+
+        if current is None:
+            return None
+
+    return current
 
 
 def register_api_tools(mcp) -> None:
@@ -254,6 +286,82 @@ def register_api_tools(mcp) -> None:
                 "data": None,
                 "error_code": "not_authenticated",
                 "message": "Runtime login token not set for provider: runtime_login_provider",
+                "retriable": False,
+            }
+
+        if runtime_token_store.is_expired('runtime_login_provider', skew_seconds=30):
+            refresh_token = runtime_token_store.get_refresh_token('runtime_login_provider')
+
+            if not refresh_token:
+                return {
+                    "status": "error",
+                    "status_code": None,
+                    "data": None,
+                    "error_code": "refresh_token_missing",
+                    "message": "Refresh token not available for provider: runtime_login_provider",
+                    "retriable": False,
+                }
+
+            refresh_base_url = settings.project_base_url.rstrip("/")
+            refresh_url = f"{refresh_base_url}/auth/refresh"
+            refresh_headers = {'Accept': 'application/json', 'Content-Type': 'application/json'}
+            refresh_query_params = {}
+            refresh_json_body = {'refresh_token': refresh_token}
+
+            refresh_client = ApiClient(timeout_seconds=20)
+
+            refresh_result = refresh_client.request(
+                method='POST',
+                url=refresh_url,
+                headers=refresh_headers,
+                query_params=refresh_query_params,
+                json_body=refresh_json_body,
+            )
+
+            if refresh_result.get("status") != "ok":
+                return refresh_result
+
+            refreshed_access_token = extract_json_path(
+                refresh_result.get("data"),
+                '$.access_token',
+            )
+
+            if not refreshed_access_token:
+                return {
+                    "status": "error",
+                    "status_code": refresh_result.get("status_code"),
+                    "data": refresh_result.get("data"),
+                    "error_code": "token_not_found",
+                    "message": "Access token not found in refresh response.",
+                    "retriable": False,
+                }
+
+            refreshed_refresh_token = extract_json_path(
+                refresh_result.get("data"),
+                '$.refresh_token',
+            ) or refresh_token
+
+            refreshed_expires_in = extract_json_path(
+                refresh_result.get("data"),
+                '$.expires_in',
+            )
+
+            runtime_token_store.set_token_record(
+                provider_name='runtime_login_provider',
+                access_token=str(refreshed_access_token),
+                refresh_token=str(refreshed_refresh_token) if refreshed_refresh_token else None,
+                expires_in_seconds=int(refreshed_expires_in) if refreshed_expires_in else None,
+            )
+
+        token = runtime_token_store.get_token('runtime_login_provider')
+
+        if not token:
+            return {
+                "status": "error",
+                "status_code": None,
+                "data": None,
+                "error_code": "not_authenticated",
+                "message": "Runtime login token not available after refresh for provider: runtime_login_provider",
                 "retriable": False,
             }
 

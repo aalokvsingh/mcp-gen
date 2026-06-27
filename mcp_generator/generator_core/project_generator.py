@@ -596,24 +596,111 @@ def render_runtime_token_store_py() -> str:
     return GENERATED_HEADER + '''
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+from typing import Any
 
-_TOKENS: dict[str, str] = {}
+
+_TOKEN_RECORDS: dict[str, dict[str, Any]] = {}
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def set_token(provider_name: str, token: str) -> None:
-    _TOKENS[provider_name] = token
+    """
+    Backward-compatible simple token setter.
+    """
+    set_token_record(
+        provider_name=provider_name,
+        access_token=token,
+        refresh_token=None,
+        expires_in_seconds=None,
+    )
+
+
+def set_token_record(
+    provider_name: str,
+    access_token: str,
+    refresh_token: str | None = None,
+    expires_in_seconds: int | None = None,
+) -> None:
+    expires_at = None
+
+    if expires_in_seconds is not None:
+        expires_at = utc_now() + timedelta(seconds=int(expires_in_seconds))
+
+    _TOKEN_RECORDS[provider_name] = {
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+        "expires_at": expires_at,
+    }
+
+
+def get_token_record(provider_name: str) -> dict[str, Any] | None:
+    return _TOKEN_RECORDS.get(provider_name)
 
 
 def get_token(provider_name: str) -> str | None:
-    return _TOKENS.get(provider_name)
+    record = get_token_record(provider_name)
+
+    if not record:
+        return None
+
+    token = record.get("access_token")
+
+    if not token:
+        return None
+
+    return str(token)
+
+
+def get_refresh_token(provider_name: str) -> str | None:
+    record = get_token_record(provider_name)
+
+    if not record:
+        return None
+
+    refresh_token = record.get("refresh_token")
+
+    if not refresh_token:
+        return None
+
+    return str(refresh_token)
 
 
 def has_token(provider_name: str) -> bool:
-    return bool(_TOKENS.get(provider_name))
+    return bool(get_token(provider_name))
+
+
+def is_expired(provider_name: str, skew_seconds: int = 0) -> bool:
+    record = get_token_record(provider_name)
+
+    if not record:
+        return True
+
+    expires_at = record.get("expires_at")
+
+    if expires_at is None:
+        return False
+
+    return utc_now() >= expires_at - timedelta(seconds=int(skew_seconds))
+
+
+def force_expire(provider_name: str) -> None:
+    """
+    Test helper: force an existing token to be expired.
+    """
+    record = get_token_record(provider_name)
+
+    if not record:
+        return
+
+    record["expires_at"] = utc_now() - timedelta(seconds=1)
 
 
 def clear_token(provider_name: str) -> None:
-    _TOKENS.pop(provider_name, None)
+    _TOKEN_RECORDS.pop(provider_name, None)
 '''
 
 
@@ -743,7 +830,22 @@ def render_auth_tools_py(spec: McpProjectSpec) -> str:
                 "retriable": False,
             }}
 
-        runtime_token_store.set_token({provider.name!r}, str(access_token))
+        refresh_token = extract_json_path(
+            login_result.get("data"),
+            {provider.token_response.get("refresh_token_json_path", "$.refresh_token")!r},
+        )
+
+        expires_in = extract_json_path(
+            login_result.get("data"),
+            {provider.token_response.get("expires_in_json_path", "$.expires_in")!r},
+        )
+
+        runtime_token_store.set_token_record(
+            provider_name={provider.name!r},
+            access_token=str(access_token),
+            refresh_token=str(refresh_token) if refresh_token else None,
+            expires_in_seconds=int(expires_in) if expires_in else None,
+        )
 
         return {{
             "status": "ok",
@@ -1260,9 +1362,25 @@ class FakeApiClient:
                 "status_code": 200,
                 "data": {{
                     "access_token": "login-generated-token-123",
+                    "refresh_token": "refresh-token-123",
+                    "expires_in": 3600,
                 }},
                 "error_code": None,
                 "message": "fake login completed",
+                "retriable": False,
+            }}
+
+        if url.endswith("/auth/refresh"):
+            return {{
+                "status": "ok",
+                "status_code": 200,
+                "data": {{
+                    "access_token": "refreshed-token-456",
+                    "refresh_token": "refresh-token-456",
+                    "expires_in": 3600,
+                }},
+                "error_code": None,
+                "message": "fake refresh completed",
                 "retriable": False,
             }}
 
@@ -1348,6 +1466,49 @@ def test_runtime_login_token_flow(monkeypatch):
 
     assert status_after_logout["status"] == "ok"
     assert status_after_logout["authenticated"] is False
+
+
+def test_runtime_login_token_refresh_flow(monkeypatch):
+    provider_name = {provider_name!r}
+    login_tool_name = {login_tool_name!r}
+    login_api_tool_name = {login_api_tool_name!r}
+
+    if not provider_name:
+        return
+
+    runtime_token_store.clear_token(provider_name)
+
+    tools = register_all_tools(monkeypatch)
+
+    login_result = tools[login_tool_name](
+        username="alok",
+        password="secret",
+    )
+
+    assert login_result["status"] == "ok"
+
+    runtime_token_store.force_expire(provider_name)
+
+    api_result = tools[login_api_tool_name](post_id=8)
+
+    assert api_result["status"] == "ok"
+
+    refresh_call = None
+    api_call = None
+
+    for call in FakeApiClient.calls:
+        if call["url"].endswith("/auth/refresh"):
+            refresh_call = call
+
+    api_call = FakeApiClient.calls[-1]
+
+    assert refresh_call is not None
+    assert refresh_call["method"] == "POST"
+    assert refresh_call["json_body"] == {{
+        "refresh_token": "refresh-token-123",
+    }}
+
+    assert api_call["headers"]["Authorization"] == "Bearer refreshed-token-456"
 '''
 
 
@@ -1564,9 +1725,41 @@ def render_api_tools_py(spec: McpProjectSpec) -> str:
     return GENERATED_HEADER + f'''
 from __future__ import annotations
 
+from typing import Any
+
 from {package_name}.auth import runtime_token_store
 from {package_name}.clients.api_client import ApiClient
 from {package_name}.config import settings
+
+
+def extract_json_path(data: Any, path: str) -> Any:
+    """
+    Very small JSON-path helper.
+
+    Supported:
+    - $.access_token
+    - $.refresh_token
+    - $.expires_in
+    - $.data.access_token
+    """
+    if data is None:
+        return None
+
+    if not path.startswith("$."):
+        return None
+
+    current = data
+
+    for part in path[2:].split("."):
+        if not isinstance(current, dict):
+            return None
+
+        current = current.get(part)
+
+        if current is None:
+            return None
+
+    return current
 
 
 def register_api_tools(mcp) -> None:
@@ -1710,6 +1903,40 @@ def render_query_params(query_params: dict) -> str:
 
     return "{" + ", ".join(items) + "}"
 
+def render_token_template_value(value) -> str:
+    """
+    Convert token template value into generated Python expression.
+
+    Example:
+        "{{ token.refresh_token }}" -> refresh_token
+    """
+    if isinstance(value, str):
+        match = re.fullmatch(
+            r"\{\{\s*token\.([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}",
+            value,
+        )
+        if match:
+            return match.group(1)
+
+        return render_python_value(value)
+
+    return repr(value)
+
+
+def render_token_template_mapping(mapping: dict) -> str:
+    """
+    Convert mapping with token.* templates into generated Python dictionary expression.
+    """
+    if not mapping:
+        return "{}"
+
+    items: list[str] = []
+
+    for key, value in mapping.items():
+        items.append(f"{key!r}: {render_token_template_value(value)}")
+
+    return "{" + ", ".join(items) + "}"
+
 
 def find_token_provider(spec: McpProjectSpec, provider_name: str | None):
     """
@@ -1836,6 +2063,7 @@ def render_runtime_bearer_token_header_code(spec: McpProjectSpec, tool) -> str:
 def render_runtime_login_token_header_code(spec: McpProjectSpec, tool) -> str:
     """
     Generate Python code that injects runtime login token into request headers.
+    Auto-refreshes token if refresh config is present and token is expired.
     """
     provider = find_token_provider(spec, tool.auth.token_provider)
 
@@ -1868,6 +2096,8 @@ def render_runtime_login_token_header_code(spec: McpProjectSpec, tool) -> str:
     value_template = provider.inject.value_template or "Bearer {{ token }}"
     value_template = value_template.replace("{{ token }}", "{token}")
 
+    refresh_code = render_refresh_login_token_code(spec, provider)
+
     return f'''
         token = runtime_token_store.get_token({provider.name!r})
 
@@ -1880,8 +2110,119 @@ def render_runtime_login_token_header_code(spec: McpProjectSpec, tool) -> str:
                 "message": "Runtime login token not set for provider: {provider.name}",
                 "retriable": False,
             }}
+{refresh_code}
+        token = runtime_token_store.get_token({provider.name!r})
+
+        if not token:
+            return {{
+                "status": "error",
+                "status_code": None,
+                "data": None,
+                "error_code": "not_authenticated",
+                "message": "Runtime login token not available after refresh for provider: {provider.name}",
+                "retriable": False,
+            }}
 
         headers[{header_name!r}] = f"{value_template}"
+'''
+
+
+def render_refresh_login_token_code(spec: McpProjectSpec, provider) -> str:
+    """
+    Generate Python code that refreshes expired login_token access token.
+    """
+    if not provider.refresh:
+        return ""
+
+    refresh = provider.refresh
+
+    refresh_method = str(refresh.get("method", "POST")).upper()
+    refresh_base_url_attr = env_to_attr(refresh.get("base_url_env", ""))
+    refresh_path = render_template_expression(refresh.get("path", ""))
+    refresh_headers = dict(refresh.get("headers") or {})
+    refresh_body_expr = render_token_template_mapping(dict(refresh.get("body") or {}))
+    refresh_timeout_seconds = int(refresh.get("timeout_seconds", 20))
+
+    access_token_json_path = provider.token_response.get(
+        "access_token_json_path",
+        "$.access_token",
+    )
+    refresh_token_json_path = provider.token_response.get(
+        "refresh_token_json_path",
+        "$.refresh_token",
+    )
+    expires_in_json_path = provider.token_response.get(
+        "expires_in_json_path",
+        "$.expires_in",
+    )
+
+    cache = provider.cache or {}
+    expiry_skew_seconds = int(cache.get("expiry_skew_seconds", 0))
+
+    return f'''
+        if runtime_token_store.is_expired({provider.name!r}, skew_seconds={expiry_skew_seconds}):
+            refresh_token = runtime_token_store.get_refresh_token({provider.name!r})
+
+            if not refresh_token:
+                return {{
+                    "status": "error",
+                    "status_code": None,
+                    "data": None,
+                    "error_code": "refresh_token_missing",
+                    "message": "Refresh token not available for provider: {provider.name}",
+                    "retriable": False,
+                }}
+
+            refresh_base_url = settings.{refresh_base_url_attr}.rstrip("/")
+            refresh_url = f"{{refresh_base_url}}{refresh_path}"
+            refresh_headers = {refresh_headers!r}
+            refresh_query_params = {{}}
+            refresh_json_body = {refresh_body_expr}
+
+            refresh_client = ApiClient(timeout_seconds={refresh_timeout_seconds})
+
+            refresh_result = refresh_client.request(
+                method={refresh_method!r},
+                url=refresh_url,
+                headers=refresh_headers,
+                query_params=refresh_query_params,
+                json_body=refresh_json_body,
+            )
+
+            if refresh_result.get("status") != "ok":
+                return refresh_result
+
+            refreshed_access_token = extract_json_path(
+                refresh_result.get("data"),
+                {access_token_json_path!r},
+            )
+
+            if not refreshed_access_token:
+                return {{
+                    "status": "error",
+                    "status_code": refresh_result.get("status_code"),
+                    "data": refresh_result.get("data"),
+                    "error_code": "token_not_found",
+                    "message": "Access token not found in refresh response.",
+                    "retriable": False,
+                }}
+
+            refreshed_refresh_token = extract_json_path(
+                refresh_result.get("data"),
+                {refresh_token_json_path!r},
+            ) or refresh_token
+
+            refreshed_expires_in = extract_json_path(
+                refresh_result.get("data"),
+                {expires_in_json_path!r},
+            )
+
+            runtime_token_store.set_token_record(
+                provider_name={provider.name!r},
+                access_token=str(refreshed_access_token),
+                refresh_token=str(refreshed_refresh_token) if refreshed_refresh_token else None,
+                expires_in_seconds=int(refreshed_expires_in) if refreshed_expires_in else None,
+            )
 '''
 
 

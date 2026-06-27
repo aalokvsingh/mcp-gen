@@ -6,21 +6,108 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+from typing import Any
 
-_TOKENS: dict[str, str] = {}
+
+_TOKEN_RECORDS: dict[str, dict[str, Any]] = {}
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def set_token(provider_name: str, token: str) -> None:
-    _TOKENS[provider_name] = token
+    """
+    Backward-compatible simple token setter.
+    """
+    set_token_record(
+        provider_name=provider_name,
+        access_token=token,
+        refresh_token=None,
+        expires_in_seconds=None,
+    )
+
+
+def set_token_record(
+    provider_name: str,
+    access_token: str,
+    refresh_token: str | None = None,
+    expires_in_seconds: int | None = None,
+) -> None:
+    expires_at = None
+
+    if expires_in_seconds is not None:
+        expires_at = utc_now() + timedelta(seconds=int(expires_in_seconds))
+
+    _TOKEN_RECORDS[provider_name] = {
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+        "expires_at": expires_at,
+    }
+
+
+def get_token_record(provider_name: str) -> dict[str, Any] | None:
+    return _TOKEN_RECORDS.get(provider_name)
 
 
 def get_token(provider_name: str) -> str | None:
-    return _TOKENS.get(provider_name)
+    record = get_token_record(provider_name)
+
+    if not record:
+        return None
+
+    token = record.get("access_token")
+
+    if not token:
+        return None
+
+    return str(token)
+
+
+def get_refresh_token(provider_name: str) -> str | None:
+    record = get_token_record(provider_name)
+
+    if not record:
+        return None
+
+    refresh_token = record.get("refresh_token")
+
+    if not refresh_token:
+        return None
+
+    return str(refresh_token)
 
 
 def has_token(provider_name: str) -> bool:
-    return bool(_TOKENS.get(provider_name))
+    return bool(get_token(provider_name))
+
+
+def is_expired(provider_name: str, skew_seconds: int = 0) -> bool:
+    record = get_token_record(provider_name)
+
+    if not record:
+        return True
+
+    expires_at = record.get("expires_at")
+
+    if expires_at is None:
+        return False
+
+    return utc_now() >= expires_at - timedelta(seconds=int(skew_seconds))
+
+
+def force_expire(provider_name: str) -> None:
+    """
+    Test helper: force an existing token to be expired.
+    """
+    record = get_token_record(provider_name)
+
+    if not record:
+        return
+
+    record["expires_at"] = utc_now() - timedelta(seconds=1)
 
 
 def clear_token(provider_name: str) -> None:
-    _TOKENS.pop(provider_name, None)
+    _TOKEN_RECORDS.pop(provider_name, None)

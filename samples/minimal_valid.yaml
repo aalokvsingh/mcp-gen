@@ -130,6 +130,23 @@ auth:
         timeout_seconds: 20
       token_response:
         access_token_json_path: "$.access_token"
+        refresh_token_json_path: "$.refresh_token"
+        expires_in_json_path: "$.expires_in"
+      refresh:
+        method: "POST"
+        base_url_env: "PROJECT_BASE_URL"
+        path: "/auth/refresh"
+        headers:
+          "Accept": "application/json"
+          "Content-Type": "application/json"
+        body:
+          refresh_token: "{{ token.refresh_token }}"
+        timeout_seconds: 20
+        
+      cache:
+        enabled: true
+        expiry_skew_seconds: 30
+
       inject:
         location: "header"
         header_name: "Authorization"
@@ -508,7 +525,7 @@ tools:
       type: "login_token"
       token_provider: "runtime_login_provider"
 
-      
+
 resources: []
 prompts: []
 

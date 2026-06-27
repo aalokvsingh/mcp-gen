@@ -135,7 +135,22 @@ def register_auth_tools(mcp) -> None:
                 "retriable": False,
             }
 
-        runtime_token_store.set_token('runtime_login_provider', str(access_token))
+        refresh_token = extract_json_path(
+            login_result.get("data"),
+            '$.refresh_token',
+        )
+
+        expires_in = extract_json_path(
+            login_result.get("data"),
+            '$.expires_in',
+        )
+
+        runtime_token_store.set_token_record(
+            provider_name='runtime_login_provider',
+            access_token=str(access_token),
+            refresh_token=str(refresh_token) if refresh_token else None,
+            expires_in_seconds=int(expires_in) if expires_in else None,
+        )
 
         return {
             "status": "ok",

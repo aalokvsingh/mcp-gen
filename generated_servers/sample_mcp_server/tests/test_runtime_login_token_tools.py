@@ -44,9 +44,25 @@ class FakeApiClient:
                 "status_code": 200,
                 "data": {
                     "access_token": "login-generated-token-123",
+                    "refresh_token": "refresh-token-123",
+                    "expires_in": 3600,
                 },
                 "error_code": None,
                 "message": "fake login completed",
+                "retriable": False,
+            }
+
+        if url.endswith("/auth/refresh"):
+            return {
+                "status": "ok",
+                "status_code": 200,
+                "data": {
+                    "access_token": "refreshed-token-456",
+                    "refresh_token": "refresh-token-456",
+                    "expires_in": 3600,
+                },
+                "error_code": None,
+                "message": "fake refresh completed",
                 "retriable": False,
             }
 
@@ -132,3 +148,46 @@ def test_runtime_login_token_flow(monkeypatch):
 
     assert status_after_logout["status"] == "ok"
     assert status_after_logout["authenticated"] is False
+
+
+def test_runtime_login_token_refresh_flow(monkeypatch):
+    provider_name = 'runtime_login_provider'
+    login_tool_name = 'login_with_password'
+    login_api_tool_name = 'runtime_login_secure_get_post_by_id'
+
+    if not provider_name:
+        return
+
+    runtime_token_store.clear_token(provider_name)
+
+    tools = register_all_tools(monkeypatch)
+
+    login_result = tools[login_tool_name](
+        username="alok",
+        password="secret",
+    )
+
+    assert login_result["status"] == "ok"
+
+    runtime_token_store.force_expire(provider_name)
+
+    api_result = tools[login_api_tool_name](post_id=8)
+
+    assert api_result["status"] == "ok"
+
+    refresh_call = None
+    api_call = None
+
+    for call in FakeApiClient.calls:
+        if call["url"].endswith("/auth/refresh"):
+            refresh_call = call
+
+    api_call = FakeApiClient.calls[-1]
+
+    assert refresh_call is not None
+    assert refresh_call["method"] == "POST"
+    assert refresh_call["json_body"] == {
+        "refresh_token": "refresh-token-123",
+    }
+
+    assert api_call["headers"]["Authorization"] == "Bearer refreshed-token-456"
