@@ -104,10 +104,10 @@ def planned():
     "M7 Generated Docs and README                      DONE",
     "M8 Safety Layer and Strong Validation             DONE",
     "M9 Runtime Auth Tools                             DONE",
-    "M10 Refresh Token and Expiry                      NEXT",
-    "M11 Docker Multi-Server Runtime                   FUTURE",
-    "M12 LangGraph / SLIM Client Config Generator      FUTURE",
-    "M13 Generator FastAPI Service                     FUTURE",
+    "M10 Refresh Token and Expiry                      DONE",
+    "M11 Network MCP Client Runtime                    NEXT",
+    "M12 Generator FastAPI Service                     FUTURE",
+    "M13 Docker Multi-Server Runtime                   FUTURE",
     "M14 Production Hardening                          FUTURE",
     "M15 CI/CD and Deployment                           FUTURE",]
     
