@@ -1,0 +1,1020 @@
+# =============================================================================
+# COMPANY STANDARD MCP SERVER SPECIFICATION TEMPLATE v1.0
+# =============================================================================
+# Purpose:
+#   Input specification for MCP server generator.
+#
+# Key rule:
+#   Every tool must define auth.type.
+#
+#   Public tool:
+#     auth:
+#       type: "no_auth"
+#
+#   Secured tool:
+#     auth:
+#       type: "<auth_type>"
+#       token_provider: "<provider_name>"
+#
+# Supported auth.type:
+#   no_auth, bearer_token, api_key, basic_auth, login_token,
+#   oauth2_client_credentials, oauth2_password, custom_header
+# =============================================================================
+
+schema_version: "1.0"
+
+metadata:
+  project_name: "company_standard_mcp_server"
+  display_name: "Company Standard MCP Server"
+  description: "Standard MCP project specification for generating MCP servers and API tools."
+  owner: "platform-ai-team"
+  version: "1.0.0"
+  tags:
+    - "mcp"
+    - "tool-generation"
+    - "enterprise"
+    - "langgraph"
+    - "slim"
+
+server:
+  name: "company_standard_mcp_server"
+  package_name: "company_standard_mcp_server"
+  language: "python"
+  framework: "fastmcp"
+  version: "0.1.0"
+  transport:
+    # Use streamable_http for production-like MCP server.
+    # Use stdio only for local desktop/client testing.
+    type: "streamable_http"
+    host: "127.0.0.1"
+    port: 8083
+    endpoint: "/mcp"
+
+runtime:
+  python:
+    version: "3.11"
+    dependency_manager: "pip"
+  environment:
+    - name: "PROJECT_BASE_URL"
+      required: true
+      default: "https://api.example.com"
+      secret: false
+    - name: "API_TOKEN"
+      required: false
+      default: ""
+      secret: true
+    - name: "PARTNER_API_KEY"
+      required: false
+      default: ""
+      secret: true
+    - name: "LEGACY_API_KEY"
+      required: false
+      default: ""
+      secret: true
+    - name: "BASIC_AUTH_USERNAME"
+      required: false
+      default: ""
+      secret: false
+    - name: "BASIC_AUTH_PASSWORD"
+      required: false
+      default: ""
+      secret: true
+    - name: "OAUTH_TOKEN_URL"
+      required: false
+      default: ""
+      secret: false
+    - name: "OAUTH_CLIENT_ID"
+      required: false
+      default: ""
+      secret: false
+    - name: "OAUTH_CLIENT_SECRET"
+      required: false
+      default: ""
+      secret: true
+    - name: "OAUTH_SCOPE"
+      required: false
+      default: "automation"
+      secret: false
+    - name: "CUSTOM_AUTH_TOKEN"
+      required: false
+      default: ""
+      secret: true
+
+auth:
+  token_providers:
+    # -------------------------------------------------------------------------
+    # 1. Bearer token from environment.
+    # Use for service-to-service APIs where token is configured in env/secret.
+    # Header generated: Authorization: Bearer <API_TOKEN>
+    # -------------------------------------------------------------------------
+    - name: "project_bearer_token_env"
+      type: "bearer_token"
+      source: "env"
+      token_env: "API_TOKEN"
+      inject:
+        location: "header"
+        header_name: "Authorization"
+        value_template: "Bearer {{ token }}"
+
+    # -------------------------------------------------------------------------
+    # 2. Bearer token from runtime.
+    # Use when user/admin provides bearer token once through an auth tool.
+    # Token is stored internally and never returned to MCP client.
+    # -------------------------------------------------------------------------
+    - name: "project_bearer_token_runtime"
+      type: "bearer_token"
+      source: "runtime"
+      expose_auth_tool: true
+      auth_tool_name: "set_project_bearer_token"
+      auth_status_tool_name: "auth_status_project_bearer_token"
+      logout_tool_name: "clear_project_bearer_token"
+      input_schema:
+        type: "object"
+        additionalProperties: false
+        properties:
+          token:
+            type: "string"
+            description: "Bearer token provided at runtime."
+        required:
+          - "token"
+      inject:
+        location: "header"
+        header_name: "Authorization"
+        value_template: "Bearer {{ token }}"
+      cache:
+        enabled: true
+        scope: "server_session"
+
+    # -------------------------------------------------------------------------
+    # 3. API key in header from environment.
+    # Use when backend expects header such as X-API-Key.
+    # -------------------------------------------------------------------------
+    - name: "partner_api_key_header_env"
+      type: "api_key"
+      source: "env"
+      api_key_env: "PARTNER_API_KEY"
+      inject:
+        location: "header"
+        header_name: "X-API-Key"
+        value_template: "{{ api_key }}"
+
+    # -------------------------------------------------------------------------
+    # 4. API key in query from environment.
+    # Use only for legacy APIs that require query-based key.
+    # Request generated: /resource?api_key=<LEGACY_API_KEY>
+    # -------------------------------------------------------------------------
+    - name: "legacy_api_key_query_env"
+      type: "api_key"
+      source: "env"
+      api_key_env: "LEGACY_API_KEY"
+      inject:
+        location: "query"
+        query_param_name: "api_key"
+        value_template: "{{ api_key }}"
+
+    # -------------------------------------------------------------------------
+    # 5. API key in header from runtime.
+    # Use when user provides API key once at runtime.
+    # -------------------------------------------------------------------------
+    - name: "partner_api_key_header_runtime"
+      type: "api_key"
+      source: "runtime"
+      expose_auth_tool: true
+      auth_tool_name: "set_partner_api_key"
+      auth_status_tool_name: "auth_status_partner_api_key"
+      logout_tool_name: "clear_partner_api_key"
+      input_schema:
+        type: "object"
+        additionalProperties: false
+        properties:
+          api_key:
+            type: "string"
+            description: "API key provided at runtime."
+        required:
+          - "api_key"
+      inject:
+        location: "header"
+        header_name: "X-API-Key"
+        value_template: "{{ api_key }}"
+      cache:
+        enabled: true
+        scope: "server_session"
+
+    # -------------------------------------------------------------------------
+    # 6. Basic auth from environment.
+    # Use when backend uses HTTP Basic Auth.
+    # HTTP client generates Authorization: Basic base64(username:password)
+    # -------------------------------------------------------------------------
+    - name: "legacy_basic_auth_env"
+      type: "basic_auth"
+      source: "env"
+      username_env: "BASIC_AUTH_USERNAME"
+      password_env: "BASIC_AUTH_PASSWORD"
+      inject:
+        location: "basic_auth"
+
+    # -------------------------------------------------------------------------
+    # 7. Basic auth from runtime.
+    # Use when user provides username/password once at runtime.
+    # Credentials are stored internally and never returned.
+    # -------------------------------------------------------------------------
+    - name: "legacy_basic_auth_runtime"
+      type: "basic_auth"
+      source: "runtime"
+      expose_auth_tool: true
+      auth_tool_name: "set_legacy_basic_auth"
+      auth_status_tool_name: "auth_status_legacy_basic_auth"
+      logout_tool_name: "clear_legacy_basic_auth"
+      input_schema:
+        type: "object"
+        additionalProperties: false
+        properties:
+          username:
+            type: "string"
+          password:
+            type: "string"
+        required:
+          - "username"
+          - "password"
+      inject:
+        location: "basic_auth"
+      cache:
+        enabled: true
+        scope: "server_session"
+
+    # -------------------------------------------------------------------------
+    # 8. Runtime login token using JSON login body.
+    # Use when login API accepts application/json and returns access_token.
+    # Token is stored internally; token is never returned to MCP client.
+    # -------------------------------------------------------------------------
+    - name: "project_runtime_login_json"
+      type: "login_token"
+      source: "runtime"
+      expose_auth_tool: true
+      auth_tool_name: "authenticate_project_json"
+      auth_status_tool_name: "auth_status_project_json"
+      logout_tool_name: "logout_project_json"
+      input_schema:
+        type: "object"
+        additionalProperties: false
+        properties:
+          username:
+            type: "string"
+          password:
+            type: "string"
+          scope:
+            type: "string"
+            default: "automation"
+        required:
+          - "username"
+          - "password"
+      login:
+        method: "POST"
+        base_url_env: "PROJECT_BASE_URL"
+        path: "/auth/login"
+        content_type: "application/json"
+        headers:
+          "Accept": "application/json"
+          "Content-Type": "application/json"
+        body:
+          username: "{{ input.username }}"
+          password: "{{ input.password }}"
+          scope: "{{ input.scope }}"
+      token_response:
+        access_token_path: "access_token"
+        refresh_token_path: "refresh_token"
+        expires_in_path: "expires_in"
+        default_ttl_seconds: 1800
+      refresh:
+        enabled: false
+      inject:
+        location: "header"
+        header_name: "Authorization"
+        value_template: "Bearer {{ access_token }}"
+      cache:
+        enabled: true
+        scope: "server_session"
+        refresh_before_expiry_seconds: 60
+
+    # -------------------------------------------------------------------------
+    # 9. Runtime login token using form-urlencoded login body.
+    # Use for PE Calendaring style login APIs.
+    # -------------------------------------------------------------------------
+    - name: "project_runtime_login_form"
+      type: "login_token"
+      source: "runtime"
+      expose_auth_tool: true
+      auth_tool_name: "authenticate_project_form"
+      auth_status_tool_name: "auth_status_project_form"
+      logout_tool_name: "logout_project_form"
+      input_schema:
+        type: "object"
+        additionalProperties: false
+        properties:
+          username:
+            type: "string"
+          password:
+            type: "string"
+          scope:
+            type: "string"
+            default: "automation"
+          grant_type:
+            type: "string"
+            default: "password"
+        required:
+          - "username"
+          - "password"
+      login:
+        method: "POST"
+        base_url_env: "PROJECT_BASE_URL"
+        path: "/user/user-identity-verification"
+        content_type: "application/x-www-form-urlencoded"
+        headers:
+          "Accept": "application/json"
+          "Content-Type": "application/x-www-form-urlencoded"
+        body_form:
+          username: "{{ input.username }}"
+          password: "{{ input.password }}"
+          scope: "{{ input.scope }}"
+          grant_type: "{{ input.grant_type }}"
+      token_response:
+        access_token_path: "access_token"
+        refresh_token_path: "refresh_token"
+        expires_in_path: "expires_in"
+        default_ttl_seconds: 1800
+      refresh:
+        enabled: false
+      inject:
+        location: "header"
+        header_name: "Authorization"
+        value_template: "Bearer {{ access_token }}"
+      cache:
+        enabled: true
+        scope: "server_session"
+        refresh_before_expiry_seconds: 60
+
+    # -------------------------------------------------------------------------
+    # 10. Runtime login token with refresh.
+    # Use when login API returns both access_token and refresh_token.
+    # If access token expires, server refreshes internally.
+    # -------------------------------------------------------------------------
+    - name: "project_runtime_login_with_refresh"
+      type: "login_token"
+      source: "runtime"
+      expose_auth_tool: true
+      auth_tool_name: "authenticate_project_with_refresh"
+      auth_status_tool_name: "auth_status_project_with_refresh"
+      logout_tool_name: "logout_project_with_refresh"
+      input_schema:
+        type: "object"
+        additionalProperties: false
+        properties:
+          username:
+            type: "string"
+          password:
+            type: "string"
+        required:
+          - "username"
+          - "password"
+      login:
+        method: "POST"
+        base_url_env: "PROJECT_BASE_URL"
+        path: "/auth/login"
+        content_type: "application/json"
+        headers:
+          "Accept": "application/json"
+          "Content-Type": "application/json"
+        body:
+          username: "{{ input.username }}"
+          password: "{{ input.password }}"
+      token_response:
+        access_token_path: "access_token"
+        refresh_token_path: "refresh_token"
+        expires_in_path: "expires_in"
+        default_ttl_seconds: 1800
+      refresh:
+        enabled: true
+        method: "POST"
+        base_url_env: "PROJECT_BASE_URL"
+        path: "/auth/refresh"
+        content_type: "application/json"
+        headers:
+          "Accept": "application/json"
+          "Content-Type": "application/json"
+        body:
+          refresh_token: "{{ refresh_token }}"
+        token_response:
+          access_token_path: "access_token"
+          refresh_token_path: "refresh_token"
+          expires_in_path: "expires_in"
+      inject:
+        location: "header"
+        header_name: "Authorization"
+        value_template: "Bearer {{ access_token }}"
+      cache:
+        enabled: true
+        scope: "server_session"
+        refresh_before_expiry_seconds: 60
+
+    # -------------------------------------------------------------------------
+    # 11. OAuth2 client credentials from environment.
+    # Use for service-to-service OAuth2 authentication.
+    # -------------------------------------------------------------------------
+    - name: "oauth2_client_credentials_env"
+      type: "oauth2_client_credentials"
+      source: "env"
+      token_url_env: "OAUTH_TOKEN_URL"
+      client_id_env: "OAUTH_CLIENT_ID"
+      client_secret_env: "OAUTH_CLIENT_SECRET"
+      scope_env: "OAUTH_SCOPE"
+      login:
+        method: "POST"
+        url_env: "OAUTH_TOKEN_URL"
+        content_type: "application/x-www-form-urlencoded"
+        headers:
+          "Accept": "application/json"
+          "Content-Type": "application/x-www-form-urlencoded"
+        body_form:
+          grant_type: "client_credentials"
+          client_id: "${OAUTH_CLIENT_ID}"
+          client_secret: "${OAUTH_CLIENT_SECRET}"
+          scope: "${OAUTH_SCOPE}"
+      token_response:
+        access_token_path: "access_token"
+        expires_in_path: "expires_in"
+        token_type_path: "token_type"
+        default_ttl_seconds: 3600
+      inject:
+        location: "header"
+        header_name: "Authorization"
+        value_template: "Bearer {{ access_token }}"
+      cache:
+        enabled: true
+        scope: "server_session"
+        refresh_before_expiry_seconds: 60
+
+    # -------------------------------------------------------------------------
+    # 12. OAuth2 password grant from runtime.
+    # Use only for legacy OAuth2 systems.
+    # -------------------------------------------------------------------------
+    - name: "oauth2_password_runtime"
+      type: "oauth2_password"
+      source: "runtime"
+      expose_auth_tool: true
+      auth_tool_name: "authenticate_oauth2_password"
+      auth_status_tool_name: "auth_status_oauth2_password"
+      logout_tool_name: "logout_oauth2_password"
+      input_schema:
+        type: "object"
+        additionalProperties: false
+        properties:
+          username:
+            type: "string"
+          password:
+            type: "string"
+          scope:
+            type: "string"
+            default: "automation"
+        required:
+          - "username"
+          - "password"
+      login:
+        method: "POST"
+        url_env: "OAUTH_TOKEN_URL"
+        content_type: "application/x-www-form-urlencoded"
+        headers:
+          "Accept": "application/json"
+          "Content-Type": "application/x-www-form-urlencoded"
+        body_form:
+          grant_type: "password"
+          username: "{{ input.username }}"
+          password: "{{ input.password }}"
+          client_id: "${OAUTH_CLIENT_ID}"
+          client_secret: "${OAUTH_CLIENT_SECRET}"
+          scope: "{{ input.scope }}"
+      token_response:
+        access_token_path: "access_token"
+        refresh_token_path: "refresh_token"
+        expires_in_path: "expires_in"
+        token_type_path: "token_type"
+        default_ttl_seconds: 3600
+      refresh:
+        enabled: true
+        method: "POST"
+        url_env: "OAUTH_TOKEN_URL"
+        content_type: "application/x-www-form-urlencoded"
+        body_form:
+          grant_type: "refresh_token"
+          refresh_token: "{{ refresh_token }}"
+          client_id: "${OAUTH_CLIENT_ID}"
+          client_secret: "${OAUTH_CLIENT_SECRET}"
+        token_response:
+          access_token_path: "access_token"
+          refresh_token_path: "refresh_token"
+          expires_in_path: "expires_in"
+      inject:
+        location: "header"
+        header_name: "Authorization"
+        value_template: "Bearer {{ access_token }}"
+      cache:
+        enabled: true
+        scope: "server_session"
+        refresh_before_expiry_seconds: 60
+
+    # -------------------------------------------------------------------------
+    # 13. Custom auth header from environment.
+    # Use when backend expects non-standard auth header.
+    # Example: X-Auth-Token: <token>
+    # -------------------------------------------------------------------------
+    - name: "custom_header_token_env"
+      type: "custom_header"
+      source: "env"
+      token_env: "CUSTOM_AUTH_TOKEN"
+      inject:
+        location: "header"
+        header_name: "X-Auth-Token"
+        value_template: "{{ token }}"
+
+    # -------------------------------------------------------------------------
+    # 14. Custom auth header from runtime.
+    # Use when user provides non-standard token once at runtime.
+    # -------------------------------------------------------------------------
+    - name: "custom_header_token_runtime"
+      type: "custom_header"
+      source: "runtime"
+      expose_auth_tool: true
+      auth_tool_name: "set_custom_header_token"
+      auth_status_tool_name: "auth_status_custom_header_token"
+      logout_tool_name: "clear_custom_header_token"
+      input_schema:
+        type: "object"
+        additionalProperties: false
+        properties:
+          token:
+            type: "string"
+            description: "Custom token value."
+        required:
+          - "token"
+      inject:
+        location: "header"
+        header_name: "X-Auth-Token"
+        value_template: "{{ token }}"
+      cache:
+        enabled: true
+        scope: "server_session"
+
+security:
+  input_validation:
+    enabled: true
+    mode: "strict"
+    reject_unknown_fields: true
+  output_sanitization:
+    enabled: true
+    remove_secrets: true
+  secret_redaction:
+    enabled: true
+    mask_value: "<redacted>"
+    redact_keys:
+      - "token"
+      - "access_token"
+      - "refresh_token"
+      - "Authorization"
+      - "X-API-Key"
+      - "api_key"
+      - "password"
+      - "client_secret"
+      - "secret"
+  tool_consent:
+    enabled: true
+    require_confirmation_for:
+      - "write_action"
+      - "risky_action"
+      - "delete"
+      - "external_side_effect"
+
+observability:
+  logging:
+    enabled: true
+    level: "INFO"
+    format: "json"
+    log_to: "stderr"
+    fields:
+      - "request_id"
+      - "tool_name"
+      - "auth_type"
+      - "token_provider"
+      - "http_method"
+      - "url"
+      - "status_code"
+      - "latency_ms"
+      - "error_code"
+      - "retriable"
+  audit:
+    enabled: true
+    audit_tool_calls: true
+    audit_auth_events: true
+    audit_risky_tools: true
+
+response_envelope:
+  enabled: true
+  success:
+    status: "ok"
+    data: {}
+    error_code: null
+    message: ""
+    retriable: false
+  error:
+    status: "error"
+    data: null
+    error_code: ""
+    message: ""
+    retriable: false
+
+tools:
+  # Public endpoint. No token_provider required.
+  - name: "public_health_check"
+    title: "Public Health Check"
+    type: "api"
+    enabled: true
+    description: "Public health check endpoint without authentication."
+    risk_class: "read_only"
+    annotations:
+      read_only: true
+      idempotent: true
+      external_side_effect: false
+      risk_level: "low"
+      requires_confirmation: false
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties: {}
+      required: []
+    output_schema:
+      type: "object"
+    api:
+      method: "GET"
+      base_url_env: "PROJECT_BASE_URL"
+      path: "/health"
+      headers:
+        "Accept": "application/json"
+      timeout_seconds: 20
+    auth:
+      type: "no_auth"
+
+  # GET with path parameter using runtime login token.
+  - name: "get_item_by_id"
+    title: "Get Item By ID"
+    type: "api"
+    enabled: true
+    description: "Fetch one item using path parameter."
+    risk_class: "read_only"
+    annotations:
+      read_only: true
+      idempotent: true
+      external_side_effect: false
+      risk_level: "low"
+      requires_confirmation: false
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties:
+        item_id:
+          type: "string"
+          description: "Item identifier."
+      required:
+        - "item_id"
+    output_schema:
+      type: "object"
+    api:
+      method: "GET"
+      base_url_env: "PROJECT_BASE_URL"
+      path: "/items/{{ input.item_id }}"
+      headers:
+        "Accept": "application/json"
+      timeout_seconds: 20
+    auth:
+      type: "login_token"
+      token_provider: "project_runtime_login_json"
+
+  # GET with query parameters using bearer token from env.
+  - name: "search_items"
+    title: "Search Items"
+    type: "api"
+    enabled: true
+    description: "Search items using query parameters."
+    risk_class: "read_only"
+    annotations:
+      read_only: true
+      idempotent: true
+      external_side_effect: false
+      risk_level: "low"
+      requires_confirmation: false
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties:
+        query:
+          type: "string"
+          description: "Search text."
+        page:
+          type: "integer"
+          default: 1
+      required:
+        - "query"
+    output_schema:
+      type: "object"
+    api:
+      method: "GET"
+      base_url_env: "PROJECT_BASE_URL"
+      path: "/items/search"
+      headers:
+        "Accept": "application/json"
+      query_params:
+        q: "{{ input.query }}"
+        page: "{{ input.page }}"
+      timeout_seconds: 20
+    auth:
+      type: "bearer_token"
+      token_provider: "project_bearer_token_env"
+
+  # POST JSON body using runtime login token.
+  - name: "create_item_json"
+    title: "Create Item JSON"
+    type: "api"
+    enabled: true
+    description: "Create item using POST with JSON body."
+    risk_class: "write_action"
+    annotations:
+      read_only: false
+      idempotent: false
+      external_side_effect: true
+      risk_level: "medium"
+      requires_confirmation: true
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties:
+        name:
+          type: "string"
+        category:
+          type: "string"
+        confirm:
+          type: "boolean"
+          description: "Must be true for write tools."
+      required:
+        - "name"
+        - "category"
+        - "confirm"
+    output_schema:
+      type: "object"
+    api:
+      method: "POST"
+      base_url_env: "PROJECT_BASE_URL"
+      path: "/items"
+      headers:
+        "Accept": "application/json"
+        "Content-Type": "application/json"
+      body:
+        name: "{{ input.name }}"
+        category: "{{ input.category }}"
+      timeout_seconds: 20
+    auth:
+      type: "login_token"
+      token_provider: "project_runtime_login_json"
+
+  # POST form body using form login provider.
+  - name: "submit_item_form"
+    title: "Submit Item Form"
+    type: "api"
+    enabled: true
+    description: "Submit form data using application/x-www-form-urlencoded."
+    risk_class: "write_safe"
+    annotations:
+      read_only: false
+      idempotent: false
+      external_side_effect: true
+      risk_level: "medium"
+      requires_confirmation: true
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties:
+        item_id:
+          type: "string"
+        comment:
+          type: "string"
+        confirm:
+          type: "boolean"
+      required:
+        - "item_id"
+        - "comment"
+        - "confirm"
+    output_schema:
+      type: "object"
+    api:
+      method: "POST"
+      base_url_env: "PROJECT_BASE_URL"
+      path: "/items/comment"
+      body_form:
+        item_id: "{{ input.item_id }}"
+        comment: "{{ input.comment }}"
+      timeout_seconds: 20
+    auth:
+      type: "login_token"
+      token_provider: "project_runtime_login_form"
+
+  # PUT JSON body using login token with refresh.
+  - name: "update_item_put"
+    title: "Update Item PUT"
+    type: "api"
+    enabled: true
+    description: "Update item using PUT with path parameter and JSON body."
+    risk_class: "write_action"
+    annotations:
+      read_only: false
+      idempotent: true
+      external_side_effect: true
+      risk_level: "medium"
+      requires_confirmation: true
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties:
+        item_id:
+          type: "string"
+        name:
+          type: "string"
+        confirm:
+          type: "boolean"
+      required:
+        - "item_id"
+        - "name"
+        - "confirm"
+    output_schema:
+      type: "object"
+    api:
+      method: "PUT"
+      base_url_env: "PROJECT_BASE_URL"
+      path: "/items/{{ input.item_id }}"
+      headers:
+        "Accept": "application/json"
+        "Content-Type": "application/json"
+      body:
+        name: "{{ input.name }}"
+      timeout_seconds: 20
+    auth:
+      type: "login_token"
+      token_provider: "project_runtime_login_with_refresh"
+
+  # PATCH JSON body using OAuth2 client credentials.
+  - name: "patch_item_status"
+    title: "Patch Item Status"
+    type: "api"
+    enabled: true
+    description: "Partially update item status using PATCH."
+    risk_class: "write_action"
+    annotations:
+      read_only: false
+      idempotent: false
+      external_side_effect: true
+      risk_level: "medium"
+      requires_confirmation: true
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties:
+        item_id:
+          type: "string"
+        status:
+          type: "string"
+        confirm:
+          type: "boolean"
+      required:
+        - "item_id"
+        - "status"
+        - "confirm"
+    output_schema:
+      type: "object"
+    api:
+      method: "PATCH"
+      base_url_env: "PROJECT_BASE_URL"
+      path: "/items/{{ input.item_id }}/status"
+      headers:
+        "Accept": "application/json"
+        "Content-Type": "application/json"
+      body:
+        status: "{{ input.status }}"
+      timeout_seconds: 20
+    auth:
+      type: "oauth2_client_credentials"
+      token_provider: "oauth2_client_credentials_env"
+
+  # DELETE with path parameter using OAuth2 password provider.
+  - name: "delete_item"
+    title: "Delete Item"
+    type: "api"
+    enabled: true
+    description: "Delete item using DELETE with path parameter."
+    risk_class: "risky_action"
+    annotations:
+      read_only: false
+      idempotent: true
+      external_side_effect: true
+      risk_level: "high"
+      requires_confirmation: true
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties:
+        item_id:
+          type: "string"
+        reason:
+          type: "string"
+        confirm:
+          type: "boolean"
+      required:
+        - "item_id"
+        - "reason"
+        - "confirm"
+    output_schema:
+      type: "object"
+    api:
+      method: "DELETE"
+      base_url_env: "PROJECT_BASE_URL"
+      path: "/items/{{ input.item_id }}"
+      headers:
+        "Accept": "application/json"
+      timeout_seconds: 20
+    auth:
+      type: "oauth2_password"
+      token_provider: "oauth2_password_runtime"
+
+resources:
+  - name: "tool_usage_policy"
+    title: "Tool Usage Policy"
+    description: "Static policy explaining tool risks and authentication usage."
+    uri: "policy://company-standard/tool-usage"
+    mime_type: "text/markdown"
+    enabled: true
+    source:
+      type: "static_text"
+      content: |
+        # Tool Usage Policy
+
+        Read-only tools can be called without confirmation.
+        Write tools require confirmation.
+        Risky tools require confirmation, audit, and future HITL approval.
+        Tokens, API keys, passwords, and secrets must never be returned to MCP clients.
+
+prompts:
+  - name: "tool_result_summarizer"
+    title: "Tool Result Summarizer"
+    description: "Summarize a tool result for the user."
+    enabled: true
+    arguments:
+      - name: "tool_name"
+        type: "string"
+        required: true
+      - name: "result"
+        type: "string"
+        required: true
+    template: |
+      Summarize the MCP tool result.
+
+      Tool: {{ tool_name }}
+      Result: {{ result }}
+
+      Include:
+      1. What happened
+      2. Whether operation succeeded
+      3. Any important next action
+
+generation:
+  mode: "create_or_update"
+  overwrite_policy: "generated_only"
+  preserve:
+    protected_files:
+      - ".env"
+    custom_code_dirs:
+      - "src/custom"
+
+testing:
+  unit_tests:
+    enabled: true
+    framework: "pytest"
+  integration_tests:
+    enabled: true
+    direct_mcp_client: true
+    langgraph_client: true
+
+deployment:
+  docker:
+    enabled: true
+    base_image: "python:3.11-slim"
+  kubernetes:
+    enabled: false
+
+documentation:
+  generate_readme: true
+  generate_tool_catalogue: true
+  generate_auth_flow_doc: true
