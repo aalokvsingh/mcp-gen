@@ -48,8 +48,16 @@ def generate_empty_server(spec: McpProjectSpec, output_dir: Path) -> list[Path]:
     # M3: generated API client and API tools package
     write_file(f"src/{package_name}/clients/__init__.py", "")
     write_file(f"src/{package_name}/clients/api_client.py", render_api_client_py(spec))
+
+    write_file(f"src/{package_name}/auth/__init__.py", "")
+    write_file(
+        f"src/{package_name}/auth/runtime_token_store.py",
+        render_runtime_token_store_py(),
+    )
+
     write_file(f"src/{package_name}/tools/__init__.py", "")
     write_file(f"src/{package_name}/tools/api_tools.py", render_api_tools_py(spec))
+    write_file(f"src/{package_name}/tools/auth_tools.py", render_auth_tools_py(spec))
 
     write_file("tests/test_server_import.py", render_import_test(spec))
     write_file(
@@ -59,6 +67,16 @@ def generate_empty_server(spec: McpProjectSpec, output_dir: Path) -> list[Path]:
     write_file(
         "tests/test_auth_injection.py",
         render_auth_injection_test(spec),
+    )
+
+    write_file(
+        "tests/test_runtime_auth_tools.py",
+        render_runtime_auth_tools_test(spec),
+    )
+
+    write_file(
+        "tests/test_runtime_login_token_tools.py",
+        render_runtime_login_token_tools_test(spec),
     )
 
     return created_files
@@ -469,11 +487,13 @@ from mcp.server.fastmcp import FastMCP
 from {package_name}.config import settings
 from {package_name}.logging_setup import setup_logging
 from {package_name}.tools.api_tools import register_api_tools
-
+from {package_name}.tools.auth_tools import register_auth_tools
 
 mcp = FastMCP("{spec.server.name}")
 
+register_auth_tools(mcp)
 register_api_tools(mcp)
+
 
 @mcp.tool()
 def server_health() -> dict:
@@ -572,6 +592,256 @@ def setup_logging() -> None:
 '''
 
 
+def render_runtime_token_store_py() -> str:
+    return GENERATED_HEADER + '''
+from __future__ import annotations
+
+
+_TOKENS: dict[str, str] = {}
+
+
+def set_token(provider_name: str, token: str) -> None:
+    _TOKENS[provider_name] = token
+
+
+def get_token(provider_name: str) -> str | None:
+    return _TOKENS.get(provider_name)
+
+
+def has_token(provider_name: str) -> bool:
+    return bool(_TOKENS.get(provider_name))
+
+
+def clear_token(provider_name: str) -> None:
+    _TOKENS.pop(provider_name, None)
+'''
+
+
+def render_auth_tools_py(spec: McpProjectSpec) -> str:
+    package_name = spec.server.package_name
+
+    tool_blocks: list[str] = []
+
+    for provider in spec.auth.token_providers:
+        if provider.source != "runtime":
+            continue
+
+        if not provider.expose_auth_tool:
+            continue
+
+        if provider.type == "bearer_token":
+            auth_tool_name = provider.auth_tool_name or f"login_{provider.name}"
+            status_tool_name = provider.auth_status_tool_name or f"{provider.name}_status"
+            logout_tool_name = provider.logout_tool_name or f"logout_{provider.name}"
+
+            tool_block = f'''
+    @mcp.tool()
+    def {auth_tool_name}(token: str) -> dict:
+        """
+        Store runtime bearer token for provider: {provider.name}
+        """
+        runtime_token_store.set_token({provider.name!r}, token)
+
+        return {{
+            "status": "ok",
+            "provider": {provider.name!r},
+            "authenticated": True,
+            "message": "Runtime token stored.",
+        }}
+
+
+    @mcp.tool()
+    def {status_tool_name}() -> dict:
+        """
+        Check runtime auth status for provider: {provider.name}
+        """
+        authenticated = runtime_token_store.has_token({provider.name!r})
+
+        return {{
+            "status": "ok",
+            "provider": {provider.name!r},
+            "authenticated": authenticated,
+        }}
+
+
+    @mcp.tool()
+    def {logout_tool_name}() -> dict:
+        """
+        Clear runtime bearer token for provider: {provider.name}
+        """
+        runtime_token_store.clear_token({provider.name!r})
+
+        return {{
+            "status": "ok",
+            "provider": {provider.name!r},
+            "authenticated": False,
+            "message": "Runtime token cleared.",
+        }}
+'''
+            tool_blocks.append(tool_block)
+
+        elif provider.type == "login_token":
+            auth_tool_name = provider.auth_tool_name or f"login_{provider.name}"
+            status_tool_name = provider.auth_status_tool_name or f"{provider.name}_status"
+            logout_tool_name = provider.logout_tool_name or f"logout_{provider.name}"
+
+            login = provider.login or {}
+            login_method = str(login.get("method", "POST")).upper()
+            login_base_url_attr = env_to_attr(login.get("base_url_env", ""))
+            login_path = render_template_expression(login.get("path", ""))
+            login_headers = dict(login.get("headers") or {})
+            login_body_expr = render_query_params(dict(login.get("body") or {}))
+            timeout_seconds = int(login.get("timeout_seconds", 20))
+
+            access_token_json_path = provider.token_response.get(
+                "access_token_json_path",
+                "$.access_token",
+            )
+
+            function_signature = build_function_signature_from_schema(
+                auth_tool_name,
+                provider.input_schema or {},
+            )
+
+            tool_block = f'''
+    @mcp.tool()
+    def {function_signature}:
+        """
+        Login with username/password and store runtime login token for provider: {provider.name}
+        """
+        base_url = settings.{login_base_url_attr}.rstrip("/")
+        url = f"{{base_url}}{login_path}"
+        headers = {login_headers!r}
+        query_params = {{}}
+        json_body = {login_body_expr}
+
+        client = ApiClient(timeout_seconds={timeout_seconds})
+
+        login_result = client.request(
+            method={login_method!r},
+            url=url,
+            headers=headers,
+            query_params=query_params,
+            json_body=json_body,
+        )
+
+        if login_result.get("status") != "ok":
+            return login_result
+
+        access_token = extract_json_path(
+            login_result.get("data"),
+            {access_token_json_path!r},
+        )
+
+        if not access_token:
+            return {{
+                "status": "error",
+                "status_code": login_result.get("status_code"),
+                "data": login_result.get("data"),
+                "error_code": "token_not_found",
+                "message": "Access token not found in login response.",
+                "retriable": False,
+            }}
+
+        runtime_token_store.set_token({provider.name!r}, str(access_token))
+
+        return {{
+            "status": "ok",
+            "provider": {provider.name!r},
+            "authenticated": True,
+            "message": "Runtime login token stored.",
+        }}
+
+
+    @mcp.tool()
+    def {status_tool_name}() -> dict:
+        """
+        Check runtime login-token auth status for provider: {provider.name}
+        """
+        authenticated = runtime_token_store.has_token({provider.name!r})
+
+        return {{
+            "status": "ok",
+            "provider": {provider.name!r},
+            "authenticated": authenticated,
+        }}
+
+
+    @mcp.tool()
+    def {logout_tool_name}() -> dict:
+        """
+        Clear runtime login token for provider: {provider.name}
+        """
+        runtime_token_store.clear_token({provider.name!r})
+
+        return {{
+            "status": "ok",
+            "provider": {provider.name!r},
+            "authenticated": False,
+            "message": "Runtime login token cleared.",
+        }}
+'''
+            tool_blocks.append(tool_block)
+
+    if not tool_blocks:
+        tool_blocks.append('''
+    # No runtime auth tools generated.
+    return None
+''')
+
+    return GENERATED_HEADER + f'''
+from __future__ import annotations
+
+from typing import Any
+
+from {package_name}.auth import runtime_token_store
+from {package_name}.clients.api_client import ApiClient
+from {package_name}.config import settings
+
+
+def extract_json_path(data: Any, path: str) -> Any:
+    """
+    Very small JSON-path helper.
+
+    Supported:
+    - $.access_token
+    - $.data.access_token
+    """
+    if data is None:
+        return None
+
+    if not path.startswith("$."):
+        return None
+
+    current = data
+
+    for part in path[2:].split("."):
+        if not isinstance(current, dict):
+            return None
+
+        current = current.get(part)
+
+        if current is None:
+            return None
+
+    return current
+
+
+def register_auth_tools(mcp) -> None:
+    """
+    Register generated runtime auth tools.
+
+    M9.1 scope:
+    - runtime bearer token login
+    - runtime username/password login-token
+    - runtime auth status
+    - runtime logout
+    - in-memory token store
+    """
+{''.join(tool_blocks)}
+'''
+
+
 def render_import_test(spec: McpProjectSpec) -> str:
     return f'''def test_server_import():
     import {spec.server.package_name}.server as server
@@ -651,7 +921,11 @@ def render_auth_injection_test(spec: McpProjectSpec) -> str:
 
         provider = find_token_provider(spec, tool.auth.token_provider)
 
-        if tool.auth.type == "bearer_token":
+        if (
+            tool.auth.type == "bearer_token"
+            and provider
+            and provider.source == "env"
+        ):
             bearer_tool_name = tool.name
 
         elif tool.auth.type == "api_key" and provider and provider.inject:
@@ -765,6 +1039,318 @@ def test_api_key_query_injection(monkeypatch):
     assert call["query_params"]["api_key"] == "demo-api-key-123"
 '''
 
+def render_runtime_auth_tools_test(spec: McpProjectSpec) -> str:
+    package_name = spec.server.package_name
+
+    runtime_provider_name = None
+    login_tool_name = None
+    status_tool_name = None
+    logout_tool_name = None
+    runtime_api_tool_name = None
+
+    for provider in spec.auth.token_providers:
+        if (
+            provider.source == "runtime"
+            and provider.type == "bearer_token"
+            and provider.expose_auth_tool
+        ):
+            runtime_provider_name = provider.name
+            login_tool_name = provider.auth_tool_name
+            status_tool_name = provider.auth_status_tool_name
+            logout_tool_name = provider.logout_tool_name
+            break
+
+    if runtime_provider_name:
+        for tool in spec.tools:
+            if (
+                tool.enabled
+                and tool.type == "api"
+                and tool.auth.type == "bearer_token"
+                and tool.auth.token_provider == runtime_provider_name
+            ):
+                runtime_api_tool_name = tool.name
+                break
+
+    return f'''from {package_name}.auth import runtime_token_store
+from {package_name}.tools import api_tools, auth_tools
+
+
+class DummyMcp:
+    def __init__(self):
+        self.registered_tools = {{}}
+
+    def tool(self):
+        def decorator(func):
+            self.registered_tools[func.__name__] = func
+            return func
+
+        return decorator
+
+
+class FakeApiClient:
+    calls = []
+
+    def __init__(self, timeout_seconds: int = 20):
+        self.timeout_seconds = timeout_seconds
+
+    def request(
+        self,
+        method,
+        url,
+        headers=None,
+        query_params=None,
+        json_body=None,
+    ):
+        self.__class__.calls.append(
+            {{
+                "method": method,
+                "url": url,
+                "headers": headers or {{}},
+                "query_params": query_params or {{}},
+                "json_body": json_body,
+            }}
+        )
+
+        return {{
+            "status": "ok",
+            "status_code": 200,
+            "data": {{}},
+            "error_code": None,
+            "message": "fake request completed",
+            "retriable": False,
+        }}
+
+
+def register_all_tools(monkeypatch):
+    FakeApiClient.calls = []
+
+    monkeypatch.setattr(api_tools, "ApiClient", FakeApiClient)
+
+    dummy_mcp = DummyMcp()
+    auth_tools.register_auth_tools(dummy_mcp)
+    api_tools.register_api_tools(dummy_mcp)
+
+    return dummy_mcp.registered_tools
+
+
+def test_runtime_auth_login_status_api_and_logout(monkeypatch):
+    provider_name = {runtime_provider_name!r}
+    login_tool_name = {login_tool_name!r}
+    status_tool_name = {status_tool_name!r}
+    logout_tool_name = {logout_tool_name!r}
+    runtime_api_tool_name = {runtime_api_tool_name!r}
+
+    if not provider_name:
+        return
+
+    runtime_token_store.clear_token(provider_name)
+
+    tools = register_all_tools(monkeypatch)
+
+    unauthenticated_result = tools[runtime_api_tool_name](post_id=6)
+
+    assert unauthenticated_result["status"] == "error"
+    assert unauthenticated_result["error_code"] == "not_authenticated"
+    assert FakeApiClient.calls == []
+
+    login_result = tools[login_tool_name](token="runtime-token-123")
+
+    assert login_result["status"] == "ok"
+    assert login_result["authenticated"] is True
+
+    status_result = tools[status_tool_name]()
+
+    assert status_result["status"] == "ok"
+    assert status_result["authenticated"] is True
+
+    api_result = tools[runtime_api_tool_name](post_id=6)
+
+    assert api_result["status"] == "ok"
+
+    call = FakeApiClient.calls[-1]
+
+    assert call["headers"]["Authorization"] == "Bearer runtime-token-123"
+
+    logout_result = tools[logout_tool_name]()
+
+    assert logout_result["status"] == "ok"
+    assert logout_result["authenticated"] is False
+
+    status_after_logout = tools[status_tool_name]()
+
+    assert status_after_logout["status"] == "ok"
+    assert status_after_logout["authenticated"] is False
+'''
+
+def render_runtime_login_token_tools_test(spec: McpProjectSpec) -> str:
+    package_name = spec.server.package_name
+
+    provider_name = None
+    login_tool_name = None
+    status_tool_name = None
+    logout_tool_name = None
+    login_api_tool_name = None
+
+    for provider in spec.auth.token_providers:
+        if (
+            provider.source == "runtime"
+            and provider.type == "login_token"
+            and provider.expose_auth_tool
+        ):
+            provider_name = provider.name
+            login_tool_name = provider.auth_tool_name
+            status_tool_name = provider.auth_status_tool_name
+            logout_tool_name = provider.logout_tool_name
+            break
+
+    if provider_name:
+        for tool in spec.tools:
+            if (
+                tool.enabled
+                and tool.type == "api"
+                and tool.auth.type == "login_token"
+                and tool.auth.token_provider == provider_name
+            ):
+                login_api_tool_name = tool.name
+                break
+
+    return f'''from {package_name}.auth import runtime_token_store
+from {package_name}.tools import api_tools, auth_tools
+
+
+class DummyMcp:
+    def __init__(self):
+        self.registered_tools = {{}}
+
+    def tool(self):
+        def decorator(func):
+            self.registered_tools[func.__name__] = func
+            return func
+
+        return decorator
+
+
+class FakeApiClient:
+    calls = []
+
+    def __init__(self, timeout_seconds: int = 20):
+        self.timeout_seconds = timeout_seconds
+
+    def request(
+        self,
+        method,
+        url,
+        headers=None,
+        query_params=None,
+        json_body=None,
+    ):
+        self.__class__.calls.append(
+            {{
+                "method": method,
+                "url": url,
+                "headers": headers or {{}},
+                "query_params": query_params or {{}},
+                "json_body": json_body,
+            }}
+        )
+
+        if url.endswith("/auth/login"):
+            return {{
+                "status": "ok",
+                "status_code": 200,
+                "data": {{
+                    "access_token": "login-generated-token-123",
+                }},
+                "error_code": None,
+                "message": "fake login completed",
+                "retriable": False,
+            }}
+
+        return {{
+            "status": "ok",
+            "status_code": 200,
+            "data": {{}},
+            "error_code": None,
+            "message": "fake request completed",
+            "retriable": False,
+        }}
+
+
+def register_all_tools(monkeypatch):
+    FakeApiClient.calls = []
+
+    monkeypatch.setattr(auth_tools, "ApiClient", FakeApiClient)
+    monkeypatch.setattr(api_tools, "ApiClient", FakeApiClient)
+
+    dummy_mcp = DummyMcp()
+    auth_tools.register_auth_tools(dummy_mcp)
+    api_tools.register_api_tools(dummy_mcp)
+
+    return dummy_mcp.registered_tools
+
+
+def test_runtime_login_token_flow(monkeypatch):
+    provider_name = {provider_name!r}
+    login_tool_name = {login_tool_name!r}
+    status_tool_name = {status_tool_name!r}
+    logout_tool_name = {logout_tool_name!r}
+    login_api_tool_name = {login_api_tool_name!r}
+
+    if not provider_name:
+        return
+
+    runtime_token_store.clear_token(provider_name)
+
+    tools = register_all_tools(monkeypatch)
+
+    unauthenticated_result = tools[login_api_tool_name](post_id=7)
+
+    assert unauthenticated_result["status"] == "error"
+    assert unauthenticated_result["error_code"] == "not_authenticated"
+    assert FakeApiClient.calls == []
+
+    login_result = tools[login_tool_name](
+        username="alok",
+        password="secret",
+    )
+
+    assert login_result["status"] == "ok"
+    assert login_result["authenticated"] is True
+
+    login_call = FakeApiClient.calls[-1]
+
+    assert login_call["method"] == "POST"
+    assert login_call["url"].endswith("/auth/login")
+    assert login_call["json_body"] == {{
+        "username": "alok",
+        "password": "secret",
+    }}
+
+    status_result = tools[status_tool_name]()
+
+    assert status_result["status"] == "ok"
+    assert status_result["authenticated"] is True
+
+    api_result = tools[login_api_tool_name](post_id=7)
+
+    assert api_result["status"] == "ok"
+
+    api_call = FakeApiClient.calls[-1]
+
+    assert api_call["headers"]["Authorization"] == "Bearer login-generated-token-123"
+
+    logout_result = tools[logout_tool_name]()
+
+    assert logout_result["status"] == "ok"
+    assert logout_result["authenticated"] is False
+
+    status_after_logout = tools[status_tool_name]()
+
+    assert status_after_logout["status"] == "ok"
+    assert status_after_logout["authenticated"] is False
+'''
+
+
 
 def env_to_attr(name: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_]", "_", name.lower())
@@ -867,7 +1453,7 @@ def render_api_tools_py(spec: McpProjectSpec) -> str:
         if tool.api is None:
             continue
 
-        if tool.auth.type not in {"no_auth", "bearer_token", "api_key"}:
+        if tool.auth.type not in {"no_auth", "bearer_token", "api_key", "login_token"}:
             continue
 
         method = tool.api.method.upper()
@@ -892,7 +1478,20 @@ def render_api_tools_py(spec: McpProjectSpec) -> str:
         auth_injection_code = ""
 
         if tool.auth.type == "bearer_token":
-            auth_injection_code = render_bearer_token_header_code(spec, tool)
+            provider = find_token_provider(spec, tool.auth.token_provider)
+
+            if provider is None:
+                raise ValueError(
+                    f"Tool {tool.name}: token_provider {tool.auth.token_provider!r} not found"
+                )
+            if provider.source == "env":
+                auth_injection_code = render_bearer_token_header_code(spec, tool)
+            elif provider.source == "runtime":
+                auth_injection_code = render_runtime_bearer_token_header_code(spec, tool)
+            else:
+                raise ValueError(
+                    f"Tool {tool.name}: unsupported bearer_token provider source {provider.source!r}"
+                )
 
         elif tool.auth.type == "api_key":
             provider = find_token_provider(spec, tool.auth.token_provider)
@@ -915,6 +1514,23 @@ def render_api_tools_py(spec: McpProjectSpec) -> str:
                 raise ValueError(
                     f"Tool {tool.name}: unsupported api_key inject location {provider.inject.location!r}"
                 )
+
+        elif tool.auth.type == "login_token":
+            provider = find_token_provider(spec, tool.auth.token_provider)
+
+            if provider is None:
+                raise ValueError(
+                    f"Tool {tool.name}: token_provider {tool.auth.token_provider!r} not found"
+                )
+
+            if provider.source == "runtime":
+                auth_injection_code = render_runtime_login_token_header_code(spec, tool)
+            else:
+                raise ValueError(
+                    f"Tool {tool.name}: unsupported login_token provider source {provider.source!r}"
+                )
+
+
 
         tool_block = f'''
     @mcp.tool()
@@ -948,6 +1564,7 @@ def render_api_tools_py(spec: McpProjectSpec) -> str:
     return GENERATED_HEADER + f'''
 from __future__ import annotations
 
+from {package_name}.auth import runtime_token_store
 from {package_name}.clients.api_client import ApiClient
 from {package_name}.config import settings
 
@@ -967,6 +1584,7 @@ def register_api_tools(mcp) -> None:
     - supports path template rendering
     - supports query parameters
     - supports JSON body rendering
+    - runtime login token auth
     """
 {''.join(tool_blocks)}
 '''
@@ -1031,6 +1649,25 @@ def build_tool_function_signature(tool) -> str:
         params.append(f"{param_name}: {python_type}")
 
     return f"{tool.name}({', '.join(params)}) -> dict"
+
+def build_function_signature_from_schema(function_name: str, schema: dict[str, Any]) -> str:
+    """
+    Build generated function signature from a JSON input schema.
+    """
+    properties = schema.get("properties", {}) or {}
+
+    if not properties:
+        return f"{function_name}() -> dict"
+
+    params: list[str] = []
+
+    for param_name, param_schema in properties.items():
+        json_type = param_schema.get("type", "string")
+        python_type = get_python_type(json_type)
+        params.append(f"{param_name}: {python_type}")
+
+    return f"{function_name}({', '.join(params)}) -> dict"
+
 
 def render_python_value(value) -> str:
     """
@@ -1138,6 +1775,115 @@ def render_bearer_token_header_code(spec: McpProjectSpec, tool) -> str:
         token = settings.{token_attr}
         headers[{header_name!r}] = f"{value_template}"
 '''
+
+def render_runtime_bearer_token_header_code(spec: McpProjectSpec, tool) -> str:
+    """
+    Generate Python code that injects runtime bearer token into request headers.
+
+    Example generated code:
+        token = runtime_token_store.get_token("runtime_bearer_provider")
+        if not token:
+            return {...not_authenticated...}
+        headers["Authorization"] = f"Bearer {token}"
+    """
+    provider = find_token_provider(spec, tool.auth.token_provider)
+
+    if provider is None:
+        raise ValueError(
+            f"Tool {tool.name}: token_provider {tool.auth.token_provider!r} not found"
+        )
+
+    if provider.type != "bearer_token":
+        raise ValueError(
+            f"Tool {tool.name}: provider {provider.name!r} is not bearer_token"
+        )
+
+    if provider.source != "runtime":
+        raise ValueError(
+            f"Tool {tool.name}: provider {provider.name!r} is not runtime based"
+        )
+
+    if provider.inject is None:
+        raise ValueError(
+            f"Tool {tool.name}: bearer token provider must define inject"
+        )
+
+    if provider.inject.location != "header":
+        raise ValueError(
+            f"Tool {tool.name}: only header injection is supported for runtime bearer token"
+        )
+
+    header_name = provider.inject.header_name or "Authorization"
+    value_template = provider.inject.value_template or "Bearer {{ token }}"
+    value_template = value_template.replace("{{ token }}", "{token}")
+
+    return f'''
+        token = runtime_token_store.get_token({provider.name!r})
+
+        if not token:
+            return {{
+                "status": "error",
+                "status_code": None,
+                "data": None,
+                "error_code": "not_authenticated",
+                "message": "Runtime token not set for provider: {provider.name}",
+                "retriable": False,
+            }}
+
+        headers[{header_name!r}] = f"{value_template}"
+'''
+
+def render_runtime_login_token_header_code(spec: McpProjectSpec, tool) -> str:
+    """
+    Generate Python code that injects runtime login token into request headers.
+    """
+    provider = find_token_provider(spec, tool.auth.token_provider)
+
+    if provider is None:
+        raise ValueError(
+            f"Tool {tool.name}: token_provider {tool.auth.token_provider!r} not found"
+        )
+
+    if provider.type != "login_token":
+        raise ValueError(
+            f"Tool {tool.name}: provider {provider.name!r} is not login_token"
+        )
+
+    if provider.source != "runtime":
+        raise ValueError(
+            f"Tool {tool.name}: login_token currently supports runtime source only"
+        )
+
+    if provider.inject is None:
+        raise ValueError(
+            f"Tool {tool.name}: login_token provider must define inject"
+        )
+
+    if provider.inject.location != "header":
+        raise ValueError(
+            f"Tool {tool.name}: login_token currently supports header injection only"
+        )
+
+    header_name = provider.inject.header_name or "Authorization"
+    value_template = provider.inject.value_template or "Bearer {{ token }}"
+    value_template = value_template.replace("{{ token }}", "{token}")
+
+    return f'''
+        token = runtime_token_store.get_token({provider.name!r})
+
+        if not token:
+            return {{
+                "status": "error",
+                "status_code": None,
+                "data": None,
+                "error_code": "not_authenticated",
+                "message": "Runtime login token not set for provider: {provider.name}",
+                "retriable": False,
+            }}
+
+        headers[{header_name!r}] = f"{value_template}"
+'''
+
 
 def render_api_key_header_code(spec: McpProjectSpec, tool) -> str:
     """

@@ -22,6 +22,8 @@ This file is generated from the MCP server specification.
 | secure_get_post_by_id | Secure Get Post By ID | GET | /posts/{{ input.post_id }} | bearer_token | demo_bearer_provider | post_id:integer:required |  |  | read_only |
 | api_key_get_post_by_id | API Key Get Post By ID | GET | /posts/{{ input.post_id }} | api_key | demo_api_key_provider | post_id:integer:required |  |  | read_only |
 | api_key_query_get_post_by_id | API Key Query Get Post By ID | GET | /posts/{{ input.post_id }} | api_key | demo_api_key_query_provider | post_id:integer:required |  |  | read_only |
+| runtime_secure_get_post_by_id | Runtime Secure Get Post By ID | GET | /posts/{{ input.post_id }} | bearer_token | runtime_bearer_provider | post_id:integer:required |  |  | read_only |
+| runtime_login_secure_get_post_by_id | Runtime Login Secure Get Post By ID | GET | /posts/{{ input.post_id }} | login_token | runtime_login_provider | post_id:integer:required |  |  | read_only |
 
 ## Auth Providers
 
@@ -30,6 +32,8 @@ This file is generated from the MCP server specification.
 | demo_bearer_provider | bearer_token | env | header | Authorization |  | DEMO_BEARER_TOKEN |
 | demo_api_key_provider | api_key | env | header | X-API-Key |  | DEMO_API_KEY |
 | demo_api_key_query_provider | api_key | env | query |  | api_key | DEMO_API_KEY |
+| runtime_bearer_provider | bearer_token | runtime | header | Authorization |  |  |
+| runtime_login_provider | login_token | runtime | header | Authorization |  |  |
 
 ## Notes
 

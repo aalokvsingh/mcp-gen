@@ -11,11 +11,13 @@ from mcp.server.fastmcp import FastMCP
 from sample_mcp.config import settings
 from sample_mcp.logging_setup import setup_logging
 from sample_mcp.tools.api_tools import register_api_tools
-
+from sample_mcp.tools.auth_tools import register_auth_tools
 
 mcp = FastMCP("sample_mcp_server")
 
+register_auth_tools(mcp)
 register_api_tools(mcp)
+
 
 @mcp.tool()
 def server_health() -> dict:

@@ -9,8 +9,8 @@ Generated MCP server from specification.
 - Version: `0.1.0`
 - Transport: `streamable_http`
 - Endpoint: `/mcp`
-- API tools: `8`
-- Auth providers: `3`
+- API tools: `10`
+- Auth providers: `5`
 
 ## Generated Files
 
@@ -118,6 +118,8 @@ The generated Docker image runs internally on port `8080`.
 | secure_get_post_by_id | GET | /posts/{{ input.post_id }} | bearer_token |
 | api_key_get_post_by_id | GET | /posts/{{ input.post_id }} | api_key |
 | api_key_query_get_post_by_id | GET | /posts/{{ input.post_id }} | api_key |
+| runtime_secure_get_post_by_id | GET | /posts/{{ input.post_id }} | bearer_token |
+| runtime_login_secure_get_post_by_id | GET | /posts/{{ input.post_id }} | login_token |
 
 ## Important Notes
 

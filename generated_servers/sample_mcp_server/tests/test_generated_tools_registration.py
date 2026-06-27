@@ -18,7 +18,7 @@ def test_generated_api_tools_are_registered():
 
     api_tools.register_api_tools(dummy_mcp)
 
-    expected_tool_names = ['public_health_check', 'search_items', 'get_post_by_id', 'search_posts_by_user', 'create_post', 'secure_get_post_by_id', 'api_key_get_post_by_id', 'api_key_query_get_post_by_id']
+    expected_tool_names = ['public_health_check', 'search_items', 'get_post_by_id', 'search_posts_by_user', 'create_post', 'secure_get_post_by_id', 'api_key_get_post_by_id', 'api_key_query_get_post_by_id', 'runtime_secure_get_post_by_id']
 
     for tool_name in expected_tool_names:
         assert tool_name in dummy_mcp.registered_tools

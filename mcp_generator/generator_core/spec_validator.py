@@ -11,7 +11,7 @@ class SpecValidationError(ValueError):
     """Raised when MCP project specification is structurally valid but violates project rules."""
 
 
-SUPPORTED_GENERATED_AUTH_TYPES = {"no_auth", "bearer_token", "api_key"}
+SUPPORTED_GENERATED_AUTH_TYPES = {"no_auth", "bearer_token", "api_key", "login_token"}
 SUPPORTED_GENERATED_API_METHODS = {"GET", "POST"}
 
 
@@ -29,6 +29,7 @@ def validate_spec(raw: dict[str, Any]) -> McpProjectSpec:
     _validate_provider_env_references_exist(spec)
     _validate_tool_auth(spec)
     _validate_runtime_provider_tools(spec)
+    _validate_runtime_login_token_providers(spec)
     _validate_supported_generator_scope(spec)
     _validate_api_body_rules(spec)
 
@@ -215,3 +216,88 @@ def _validate_api_body_rules(spec: McpProjectSpec) -> None:
                     f"Tool {tool.name}: current generator only supports POST JSON body. "
                     f"Unsupported body fields: {unsupported_body_types}"
                 )
+                
+def _validate_runtime_login_token_providers(spec: McpProjectSpec) -> None:
+    env_names = _runtime_env_names(spec)
+
+    for provider in spec.auth.token_providers:
+        if provider.type != "login_token":
+            continue
+
+        if provider.source != "runtime":
+            raise SpecValidationError(
+                f"Token provider {provider.name}: login_token currently supports source=runtime only"
+            )
+
+        if not provider.expose_auth_tool:
+            raise SpecValidationError(
+                f"Token provider {provider.name}: login_token must set expose_auth_tool=true"
+            )
+
+        if not provider.auth_tool_name:
+            raise SpecValidationError(
+                f"Token provider {provider.name}: auth_tool_name is required for login_token"
+            )
+
+        if not provider.auth_status_tool_name:
+            raise SpecValidationError(
+                f"Token provider {provider.name}: auth_status_tool_name is required for login_token"
+            )
+
+        if not provider.logout_tool_name:
+            raise SpecValidationError(
+                f"Token provider {provider.name}: logout_tool_name is required for login_token"
+            )
+
+        if not provider.input_schema:
+            raise SpecValidationError(
+                f"Token provider {provider.name}: input_schema is required for login_token"
+            )
+
+        if not provider.login:
+            raise SpecValidationError(
+                f"Token provider {provider.name}: login section is required for login_token"
+            )
+
+        login_method = str(provider.login.get("method", "")).upper()
+        if login_method != "POST":
+            raise SpecValidationError(
+                f"Token provider {provider.name}: login_token currently supports login.method=POST only"
+            )
+
+        login_base_url_env = provider.login.get("base_url_env")
+        if not login_base_url_env:
+            raise SpecValidationError(
+                f"Token provider {provider.name}: login.base_url_env is required"
+            )
+
+        if login_base_url_env not in env_names:
+            raise SpecValidationError(
+                f"Token provider {provider.name}: login.base_url_env '{login_base_url_env}' "
+                "does not exist in runtime.environment"
+            )
+
+        if not provider.login.get("path"):
+            raise SpecValidationError(
+                f"Token provider {provider.name}: login.path is required"
+            )
+
+        if not provider.token_response:
+            raise SpecValidationError(
+                f"Token provider {provider.name}: token_response is required for login_token"
+            )
+
+        if not provider.token_response.get("access_token_json_path"):
+            raise SpecValidationError(
+                f"Token provider {provider.name}: token_response.access_token_json_path is required"
+            )
+
+        if provider.inject is None:
+            raise SpecValidationError(
+                f"Token provider {provider.name}: inject section is required for login_token"
+            )
+
+        if provider.inject.location != "header":
+            raise SpecValidationError(
+                f"Token provider {provider.name}: login_token currently supports header injection only"
+            )
