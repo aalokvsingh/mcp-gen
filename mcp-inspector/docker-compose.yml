@@ -1,0 +1,26 @@
+services:
+  mcp-inspector:
+    image: ghcr.io/modelcontextprotocol/inspector:latest
+    container_name: mcp-inspector
+    restart: unless-stopped
+
+    ports:
+      - "6274:6274"
+      - "6277:6277"
+
+    environment:
+      HOST: "0.0.0.0"
+      CLIENT_PORT: "6274"
+      SERVER_PORT: "6277"
+
+      # Do not auto-open browser in server environment
+      MCP_AUTO_OPEN_ENABLED: "false"
+
+      # Disable proxy authentication for internal testing only
+      DANGEROUSLY_OMIT_AUTH: "true"
+
+      # Network access address
+      MCP_PROXY_FULL_ADDRESS: "http://192.168.74.118:6277"
+
+      # Allow browser origin for LAN users
+      ALLOWED_ORIGINS: "http://192.168.74.118:6274"
