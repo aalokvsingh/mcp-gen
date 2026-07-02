@@ -16,3 +16,4 @@ mcp_generator_service.egg-info/requires.txt
 mcp_generator_service.egg-info/top_level.txt
 tests/test_spec_parser.py
 tests/test_spec_validator.py
+tests/test_spec_validator_safety.py

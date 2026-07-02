@@ -216,7 +216,7 @@ def _validate_api_body_rules(spec: McpProjectSpec) -> None:
                     f"Tool {tool.name}: current generator only supports POST JSON body. "
                     f"Unsupported body fields: {unsupported_body_types}"
                 )
-                
+
 def _validate_runtime_login_token_providers(spec: McpProjectSpec) -> None:
     env_names = _runtime_env_names(spec)
 
@@ -301,3 +301,4 @@ def _validate_runtime_login_token_providers(spec: McpProjectSpec) -> None:
             raise SpecValidationError(
                 f"Token provider {provider.name}: login_token currently supports header injection only"
             )
+

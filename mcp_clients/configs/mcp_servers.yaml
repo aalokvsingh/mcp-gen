@@ -1,0 +1,26 @@
+# This file is used by direct clients, FastAPI gateway, LangGraph adapters, and SLIM/A2A adapters.
+
+mcp_servers:
+  sample_mcp_server:
+    enabled: true
+    name: "sample_mcp_server"
+    description: "Sample generated MCP server running over streamable HTTP."
+    url: "http://127.0.0.1:8080/mcp"
+    transport: "streamable_http"
+    timeout_seconds: 30
+
+  pe_calendaring_mcp_server:
+    enabled: false
+    name: "pe_calendaring_mcp_server"
+    description: "PE calendaring MCP server."
+    url: "http://10.0.0.10:8083/mcp"
+    transport: "streamable_http"
+    timeout_seconds: 30
+
+  a6_c6_mcp_server:
+    enabled: false
+    name: "a6_c6_mcp_server"
+    description: "A6/C6 MCP server."
+    url: "http://10.0.0.11:8084/mcp"
+    transport: "streamable_http"
+    timeout_seconds: 30

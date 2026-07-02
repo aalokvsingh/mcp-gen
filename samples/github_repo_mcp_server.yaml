@@ -1,0 +1,646 @@
+# =============================================================================
+# GITHUB REPOSITORY MCP SERVER SPECIFICATION - PILOT PROJECT v1.0
+# =============================================================================
+# Purpose:
+#   Second pilot specification for testing the MCP Server Generator.
+#   This spec creates an MCP server for GitHub repository access.
+#
+# Authentication:
+#   Primary provider:
+#     github_bearer_token_env
+#       - Reads GitHub token from GITHUB_TOKEN environment variable.
+#       - Injects Authorization: Bearer <token>.
+#
+#   Optional runtime provider:
+#     github_bearer_token_runtime
+#       - Allows user/admin to provide token through generated MCP auth tool.
+#       - Useful for MCP Inspector testing after runtime-auth milestone.
+#
+# Tools included:
+#   1. get_github_repository
+#   2. list_github_branches
+#   3. get_github_file_content
+#   4. list_github_issues
+#   5. create_github_issue
+#
+# Important:
+#   Every tool has explicit auth.type.
+#   Secured tools use auth.token_provider.
+#   Write tool create_github_issue requires confirm=true.
+# =============================================================================
+
+schema_version: "1.0"
+
+metadata:
+  project_name: "github_repo_mcp_server"
+  display_name: "GitHub Repository MCP Server"
+  description: "MCP server specification for accessing GitHub repositories using GitHub REST API."
+  owner: "platform-ai-team"
+  version: "1.0.0"
+  tags:
+    - "mcp"
+    - "github"
+    - "repository"
+    - "pilot"
+    - "tool-generation"
+    - "langgraph"
+    - "slim"
+
+server:
+  name: "github_repo_mcp_server"
+  package_name: "github_repo_mcp"
+  language: "python"
+  framework: "fastmcp"
+  version: "0.1.0"
+  transport:
+    # Recommended for Docker/Kubernetes: internal container port 8080.
+    # Expose externally using Docker port mapping, for example 8088:8080.
+    type: "streamable_http"
+    host: "0.0.0.0"
+    port: 8080
+    endpoint: "/mcp"
+
+runtime:
+  python:
+    version: "3.11"
+    dependency_manager: "pip"
+
+  environment:
+    # GitHub REST API base URL.
+    - name: "GITHUB_API_BASE_URL"
+      required: true
+      default: "https://api.github.com"
+      secret: false
+
+    # GitHub personal access token, fine-grained PAT, OAuth token, or app installation token.
+    # Required for private repository access and write operations such as creating issues.
+    - name: "GITHUB_TOKEN"
+      required: true
+      default: ""
+      secret: true
+
+    # GitHub REST API version header.
+    - name: "GITHUB_API_VERSION"
+      required: false
+      default: "2026-03-10"
+      secret: false
+
+auth:
+  token_providers:
+    # -------------------------------------------------------------------------
+    # 1. GitHub bearer token from environment.
+    #
+    # Use when:
+    #   - Running generated MCP server in Docker.
+    #   - Token is supplied using .env, Kubernetes Secret, Vault, or CI/CD secret.
+    #   - You want non-interactive server startup.
+    #
+    # Header generated:
+    #   Authorization: Bearer <GITHUB_TOKEN>
+    # -------------------------------------------------------------------------
+    - name: "github_bearer_token_env"
+      type: "bearer_token"
+      source: "env"
+      token_env: "GITHUB_TOKEN"
+      inject:
+        location: "header"
+        header_name: "Authorization"
+        value_template: "Bearer {{ token }}"
+
+    # -------------------------------------------------------------------------
+    # 2. GitHub bearer token from runtime input.
+    #
+    # Use when:
+    #   - Testing from MCP Inspector.
+    #   - User/admin wants to paste token once at runtime.
+    #   - You want to test generated auth tools:
+    #       set_github_bearer_token
+    #       auth_status_github_bearer_token
+    #       clear_github_bearer_token
+    #
+    # Token must be stored internally and never returned in tool output.
+    # Business tools currently use github_bearer_token_env by default.
+    # To test runtime auth end-to-end, change their token_provider to:
+    #   github_bearer_token_runtime
+    # -------------------------------------------------------------------------
+    - name: "github_bearer_token_runtime"
+      type: "bearer_token"
+      source: "runtime"
+      expose_auth_tool: true
+      auth_tool_name: "set_github_bearer_token"
+      auth_status_tool_name: "auth_status_github_bearer_token"
+      logout_tool_name: "clear_github_bearer_token"
+      input_schema:
+        type: "object"
+        additionalProperties: false
+        properties:
+          token:
+            type: "string"
+            description: "GitHub bearer token. This must never be returned by MCP tools."
+        required:
+          - "token"
+      inject:
+        location: "header"
+        header_name: "Authorization"
+        value_template: "Bearer {{ token }}"
+      cache:
+        enabled: true
+        scope: "server_session"
+
+security:
+  input_validation:
+    enabled: true
+    mode: "strict"
+    reject_unknown_fields: true
+
+  output_sanitization:
+    enabled: true
+    remove_secrets: true
+
+  secret_redaction:
+    enabled: true
+    mask_value: "<redacted>"
+    redact_keys:
+      - "token"
+      - "GITHUB_TOKEN"
+      - "Authorization"
+      - "access_token"
+      - "refresh_token"
+      - "api_key"
+      - "password"
+      - "client_secret"
+      - "secret"
+
+  tool_consent:
+    enabled: true
+    require_confirmation_for:
+      - "write_action"
+      - "risky_action"
+      - "delete"
+      - "external_side_effect"
+
+observability:
+  logging:
+    enabled: true
+    level: "INFO"
+    format: "json"
+    log_to: "stderr"
+    fields:
+      - "request_id"
+      - "tool_name"
+      - "auth_type"
+      - "token_provider"
+      - "http_method"
+      - "url"
+      - "status_code"
+      - "latency_ms"
+      - "error_code"
+      - "retriable"
+
+  audit:
+    enabled: true
+    audit_tool_calls: true
+    audit_auth_events: true
+    audit_risky_tools: true
+
+response_envelope:
+  enabled: true
+  success:
+    status: "ok"
+    data: {}
+    error_code: null
+    message: ""
+    retriable: false
+  error:
+    status: "error"
+    data: null
+    error_code: ""
+    message: ""
+    retriable: false
+
+tools:
+  # ---------------------------------------------------------------------------
+  # Tool 1: Get repository details
+  #
+  # GitHub endpoint:
+  #   GET /repos/{owner}/{repo}
+  #
+  # Use when:
+  #   - Agent needs repository metadata.
+  #   - Agent needs default branch, visibility, owner, permissions, URLs, etc.
+  # ---------------------------------------------------------------------------
+  - name: "get_github_repository"
+    title: "Get GitHub Repository"
+    type: "api"
+    enabled: true
+    description: "Fetch metadata for a GitHub repository."
+    risk_class: "read_only"
+
+    annotations:
+      read_only: true
+      idempotent: true
+      external_side_effect: false
+      risk_level: "low"
+      requires_confirmation: false
+
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties:
+        owner:
+          type: "string"
+          description: "Repository owner or organization name."
+        repo:
+          type: "string"
+          description: "Repository name."
+      required:
+        - "owner"
+        - "repo"
+
+    output_schema:
+      type: "object"
+
+    api:
+      method: "GET"
+      base_url_env: "GITHUB_API_BASE_URL"
+      path: "/repos/{{ input.owner }}/{{ input.repo }}"
+      headers:
+        "Accept": "application/vnd.github+json"
+        "X-GitHub-Api-Version": "2026-03-10"
+      timeout_seconds: 20
+
+    auth:
+      type: "bearer_token"
+      token_provider: "github_bearer_token_env"
+
+  # ---------------------------------------------------------------------------
+  # Tool 2: List repository branches
+  #
+  # GitHub endpoint:
+  #   GET /repos/{owner}/{repo}/branches
+  #
+  # Use when:
+  #   - Agent needs branch names before reading files.
+  #   - Agent needs to know default or target branch candidates.
+  # ---------------------------------------------------------------------------
+  - name: "list_github_branches"
+    title: "List GitHub Branches"
+    type: "api"
+    enabled: true
+    description: "List branches for a GitHub repository."
+    risk_class: "read_only"
+
+    annotations:
+      read_only: true
+      idempotent: true
+      external_side_effect: false
+      risk_level: "low"
+      requires_confirmation: false
+
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties:
+        owner:
+          type: "string"
+          description: "Repository owner or organization name."
+        repo:
+          type: "string"
+          description: "Repository name."
+        per_page:
+          type: "integer"
+          description: "Number of branches per page."
+          default: 30
+          minimum: 1
+          maximum: 100
+        page:
+          type: "integer"
+          description: "Page number."
+          default: 1
+          minimum: 1
+      required:
+        - "owner"
+        - "repo"
+
+    output_schema:
+      type: "object"
+
+    api:
+      method: "GET"
+      base_url_env: "GITHUB_API_BASE_URL"
+      path: "/repos/{{ input.owner }}/{{ input.repo }}/branches"
+      headers:
+        "Accept": "application/vnd.github+json"
+        "X-GitHub-Api-Version": "2026-03-10"
+      query_params:
+        per_page: "{{ input.per_page }}"
+        page: "{{ input.page }}"
+      timeout_seconds: 20
+
+    auth:
+      type: "bearer_token"
+      token_provider: "github_bearer_token_env"
+
+  # ---------------------------------------------------------------------------
+  # Tool 3: Get file content from repository
+  #
+  # GitHub endpoint:
+  #   GET /repos/{owner}/{repo}/contents/{path}
+  #
+  # Use when:
+  #   - Agent needs to read README, config, source code, Dockerfile, etc.
+  #
+  # Note:
+  #   file_path can be "README.md" or nested path like "src/app/main.py".
+  #   Your generator/client should preserve slashes in file_path path parameter.
+  # ---------------------------------------------------------------------------
+  - name: "get_github_file_content"
+    title: "Get GitHub File Content"
+    type: "api"
+    enabled: true
+    description: "Read file content or directory metadata from a GitHub repository path."
+    risk_class: "read_only"
+
+    annotations:
+      read_only: true
+      idempotent: true
+      external_side_effect: false
+      risk_level: "low"
+      requires_confirmation: false
+
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties:
+        owner:
+          type: "string"
+          description: "Repository owner or organization name."
+        repo:
+          type: "string"
+          description: "Repository name."
+        file_path:
+          type: "string"
+          description: "Repository file path, for example README.md or src/app/main.py."
+        ref:
+          type: "string"
+          description: "Branch, tag, or commit SHA. Optional."
+          default: ""
+      required:
+        - "owner"
+        - "repo"
+        - "file_path"
+
+    output_schema:
+      type: "object"
+
+    api:
+      method: "GET"
+      base_url_env: "GITHUB_API_BASE_URL"
+      path: "/repos/{{ input.owner }}/{{ input.repo }}/contents/{{ input.file_path }}"
+      headers:
+        "Accept": "application/vnd.github+json"
+        "X-GitHub-Api-Version": "2026-03-10"
+      query_params:
+        ref: "{{ input.ref }}"
+      timeout_seconds: 30
+
+    auth:
+      type: "bearer_token"
+      token_provider: "github_bearer_token_env"
+
+  # ---------------------------------------------------------------------------
+  # Tool 4: List repository issues
+  #
+  # GitHub endpoint:
+  #   GET /repos/{owner}/{repo}/issues
+  #
+  # Use when:
+  #   - Agent needs open/closed issue list.
+  #   - Agent needs to inspect repository backlog.
+  #
+  # Note:
+  #   GitHub pull requests are also issues in the Issues API.
+  # ---------------------------------------------------------------------------
+  - name: "list_github_issues"
+    title: "List GitHub Issues"
+    type: "api"
+    enabled: true
+    description: "List GitHub repository issues."
+    risk_class: "read_only"
+
+    annotations:
+      read_only: true
+      idempotent: true
+      external_side_effect: false
+      risk_level: "low"
+      requires_confirmation: false
+
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties:
+        owner:
+          type: "string"
+          description: "Repository owner or organization name."
+        repo:
+          type: "string"
+          description: "Repository name."
+        state:
+          type: "string"
+          description: "Issue state: open, closed, or all."
+          default: "open"
+          enum:
+            - "open"
+            - "closed"
+            - "all"
+        per_page:
+          type: "integer"
+          default: 30
+          minimum: 1
+          maximum: 100
+        page:
+          type: "integer"
+          default: 1
+          minimum: 1
+      required:
+        - "owner"
+        - "repo"
+
+    output_schema:
+      type: "object"
+
+    api:
+      method: "GET"
+      base_url_env: "GITHUB_API_BASE_URL"
+      path: "/repos/{{ input.owner }}/{{ input.repo }}/issues"
+      headers:
+        "Accept": "application/vnd.github+json"
+        "X-GitHub-Api-Version": "2026-03-10"
+      query_params:
+        state: "{{ input.state }}"
+        per_page: "{{ input.per_page }}"
+        page: "{{ input.page }}"
+      timeout_seconds: 20
+
+    auth:
+      type: "bearer_token"
+      token_provider: "github_bearer_token_env"
+
+  # ---------------------------------------------------------------------------
+  # Tool 5: Create repository issue
+  #
+  # GitHub endpoint:
+  #   POST /repos/{owner}/{repo}/issues
+  #
+  # Use when:
+  #   - Agent needs to create a GitHub issue.
+  #
+  # Governance:
+  #   This is a write operation.
+  #   confirm=true is mandatory.
+  #   Audit logging must be enabled.
+  # ---------------------------------------------------------------------------
+  - name: "create_github_issue"
+    title: "Create GitHub Issue"
+    type: "api"
+    enabled: true
+    description: "Create a GitHub issue in a repository."
+    risk_class: "write_action"
+
+    annotations:
+      read_only: false
+      idempotent: false
+      external_side_effect: true
+      risk_level: "medium"
+      requires_confirmation: true
+
+    input_schema:
+      type: "object"
+      additionalProperties: false
+      properties:
+        owner:
+          type: "string"
+          description: "Repository owner or organization name."
+        repo:
+          type: "string"
+          description: "Repository name."
+        title:
+          type: "string"
+          description: "Issue title."
+        body:
+          type: "string"
+          description: "Issue body."
+          default: ""
+        labels:
+          type: "array"
+          description: "Optional issue labels."
+          items:
+            type: "string"
+          default: []
+        assignees:
+          type: "array"
+          description: "Optional issue assignees."
+          items:
+            type: "string"
+          default: []
+        confirm:
+          type: "boolean"
+          description: "Must be true to create the issue."
+      required:
+        - "owner"
+        - "repo"
+        - "title"
+        - "confirm"
+
+    output_schema:
+      type: "object"
+
+    api:
+      method: "POST"
+      base_url_env: "GITHUB_API_BASE_URL"
+      path: "/repos/{{ input.owner }}/{{ input.repo }}/issues"
+      headers:
+        "Accept": "application/vnd.github+json"
+        "Content-Type": "application/json"
+        "X-GitHub-Api-Version": "2026-03-10"
+      body:
+        title: "{{ input.title }}"
+        body: "{{ input.body }}"
+        labels: "{{ input.labels }}"
+        assignees: "{{ input.assignees }}"
+      timeout_seconds: 30
+
+    auth:
+      type: "bearer_token"
+      token_provider: "github_bearer_token_env"
+
+resources:
+  - name: "github_repo_access_policy"
+    title: "GitHub Repository Access Policy"
+    description: "Policy for safe GitHub repository access through generated MCP tools."
+    uri: "policy://github-repo-mcp/access-policy"
+    mime_type: "text/markdown"
+    enabled: true
+    source:
+      type: "static_text"
+      content: |
+        # GitHub Repository MCP Access Policy
+
+        Read-only tools can be called without confirmation.
+        Issue creation requires confirm=true.
+        GitHub tokens must never be logged or returned in MCP responses.
+        Use fine-grained GitHub tokens with the minimum repository permissions required.
+
+prompts:
+  - name: "github_issue_summary"
+    title: "GitHub Issue Summary"
+    description: "Summarize a GitHub issue or issue list returned by a tool."
+    enabled: true
+    arguments:
+      - name: "result"
+        type: "string"
+        required: true
+    template: |
+      Summarize the GitHub issue result.
+
+      Result:
+      {{ result }}
+
+      Include:
+      1. Issue title or count
+      2. Current state
+      3. Labels or assignees if available
+      4. Any recommended next action
+
+generation:
+  mode: "create_or_update"
+  overwrite_policy: "generated_only"
+  preserve:
+    protected_files:
+      - ".env"
+    custom_code_dirs:
+      - "src/custom"
+
+testing:
+  unit_tests:
+    enabled: true
+    framework: "pytest"
+  integration_tests:
+    enabled: true
+    direct_mcp_client: true
+    mcp_inspector: true
+    langgraph_client: true
+
+deployment:
+  docker:
+    enabled: true
+    base_image: "python:3.11-slim"
+    internal_port: 8080
+    suggested_host_port: 8088
+  kubernetes:
+    enabled: false
+
+documentation:
+  generate_readme: true
+  generate_tool_catalogue: true
+  generate_auth_flow_doc: true
